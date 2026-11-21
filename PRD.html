@@ -1,0 +1,887 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tidelog 产品需求文档 v0.1</title>
+<style>
+:root{
+  --paper:#FBFAF8;
+  --panel:#FFFFFF;
+  --ink:#191817;
+  --muted:#6B6661;
+  --faint:#98928B;
+  --line:#E4E0D9;
+  --accent:#2F5D50;
+  --accent-soft:#EDF3F0;
+  --warn:#8A5A17;
+  --warn-soft:#FBF3E4;
+  --mono:"SF Mono","Cascadia Mono",Consolas,monospace;
+  --sans:-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{
+  margin:0;background:var(--paper);color:var(--ink);
+  font-family:var(--sans);font-size:15px;line-height:1.75;
+  -webkit-font-smoothing:antialiased;
+}
+.wrap{display:grid;grid-template-columns:212px minmax(0,1fr);gap:56px;max-width:1120px;margin:0 auto;padding:56px 32px 120px}
+nav{position:sticky;top:56px;align-self:start;font-size:13px;line-height:2.1}
+nav a{display:block;color:var(--muted);text-decoration:none;border-left:2px solid transparent;padding-left:12px}
+nav a:hover{color:var(--ink)}
+nav a.on{color:var(--accent);border-left-color:var(--accent);font-weight:600}
+nav .nav-head{font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--faint);padding-left:12px;margin-bottom:12px}
+main{min-width:0}
+header{margin-bottom:56px}
+.kicker{font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:var(--faint);margin-bottom:14px}
+h1{font-size:34px;line-height:1.2;margin:0 0 16px;letter-spacing:-.02em;font-weight:650}
+.lede{font-size:17px;line-height:1.7;color:var(--muted);max-width:60ch;margin:0}
+.meta{display:flex;gap:24px;flex-wrap:wrap;margin-top:24px;padding-top:20px;border-top:1px solid var(--line);font-size:13px;color:var(--muted)}
+.meta b{font-weight:600;color:var(--ink)}
+h2{font-size:22px;margin:64px 0 20px;letter-spacing:-.01em;font-weight:650;padding-top:8px}
+h2:first-of-type{margin-top:40px}
+h3{font-size:16px;margin:36px 0 12px;font-weight:650}
+h4{font-size:14px;margin:24px 0 8px;font-weight:650;color:var(--ink)}
+p{margin:0 0 16px;max-width:74ch}
+ul,ol{margin:0 0 16px;padding-left:22px;max-width:74ch}
+li{margin:0 0 8px}
+strong{font-weight:640}
+code{font-family:var(--mono);font-size:13px;background:var(--accent-soft);padding:1px 5px;border-radius:4px}
+.sec-no{display:block;font-size:11px;letter-spacing:.1em;color:var(--faint);font-weight:600;margin-bottom:6px}
+.rule{height:1px;background:var(--line);margin:40px 0;border:0}
+.note{border-left:2px solid var(--accent);background:var(--accent-soft);padding:14px 18px;margin:20px 0;font-size:14px;max-width:74ch}
+.note p{margin:0;max-width:100%}
+.warn{border-left:2px solid var(--warn);background:var(--warn-soft);padding:14px 18px;margin:20px 0;font-size:14px;max-width:74ch}
+.warn p{margin:0}
+table{width:100%;border-collapse:collapse;margin:18px 0 24px;font-size:14px;max-width:100%}
+th{text-align:left;font-weight:600;font-size:12px;letter-spacing:.02em;color:var(--muted);padding:8px 12px;border-bottom:1px solid var(--ink)}
+td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+td:first-child,th:first-child{padding-left:0}
+tr:last-child td{border-bottom:1px solid var(--line)}
+.tag{display:inline-block;font-size:11px;line-height:1.6;padding:0 6px;border-radius:3px;border:1px solid var(--line);color:var(--muted);vertical-align:1px;margin-left:6px;white-space:nowrap}
+.tag.tbd{border-color:#D9C3A0;background:#FDF8EF;color:var(--warn)}
+.tag.ok{border-color:#BFD6CB;background:var(--accent-soft);color:var(--accent)}
+.id{font-family:var(--mono);font-size:12px;color:var(--accent);font-weight:600}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:28px;max-width:900px}
+.card{border:1px solid var(--line);background:var(--panel);padding:20px 22px;border-radius:2px}
+.card h4{margin-top:0}
+.card p{font-size:14px;margin-bottom:0;max-width:100%}
+.swatch{display:flex;gap:10px;flex-wrap:wrap;margin:14px 0 0}
+.pill{font-size:12px;border:1px solid var(--line);border-radius:999px;padding:3px 11px;color:var(--muted);background:var(--panel)}
+
+/* demo shell */
+.demo{border:1px solid var(--line);background:var(--panel);margin:22px 0 28px;max-width:760px;border-radius:2px;overflow:hidden}
+.demo-bar{display:flex;justify-content:space-between;align-items:center;padding:9px 16px;border-bottom:1px solid var(--line);background:#F6F4F0;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--faint)}
+.demo-bar .live{color:var(--accent)}
+.demo-body{padding:20px 22px 24px}
+.d-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;gap:16px;flex-wrap:wrap}
+.d-date{font-size:14px;font-weight:600}
+textarea,input[type=text]{width:100%;border:1px solid var(--line);background:var(--paper);padding:12px 14px;font-family:var(--sans);font-size:14px;line-height:1.7;color:var(--ink);border-radius:2px;resize:vertical}
+textarea:focus,input:focus,button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+textarea.rest{color:var(--faint);background:#FAFAF8}
+.d-row{display:flex;align-items:center;gap:14px;margin-top:14px;flex-wrap:wrap}
+.d-label{font-size:12px;color:var(--muted);width:32px;flex:none}
+.d-row input[type=text]{flex:1;width:auto;min-width:0}
+.mood{display:flex;gap:6px;flex-wrap:wrap}
+.mood button{font-family:var(--sans);font-size:12px;padding:4px 12px;border:1px solid var(--line);background:var(--panel);color:var(--muted);border-radius:999px;cursor:pointer}
+.mood button[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:#fff}
+.switch{display:inline-flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;user-select:none}
+.switch input{position:absolute;opacity:0;width:0;height:0}
+.track{width:34px;height:18px;border-radius:999px;background:#DCD8D1;position:relative;transition:background .15s}
+.track::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:#fff;transition:transform .15s}
+.switch input:checked + .track{background:var(--accent)}
+.switch input:checked + .track::after{transform:translateX(16px)}
+.btn{font-family:var(--sans);font-size:13px;padding:7px 16px;border:1px solid var(--ink);background:var(--ink);color:#fff;border-radius:2px;cursor:pointer;margin-top:16px}
+.btn.ghost{background:transparent;color:var(--ink)}
+.cands{display:flex;flex-direction:column;gap:8px;margin-top:16px}
+.cand{border:1px solid var(--line);border-left:2px solid var(--accent);padding:10px 12px;display:flex;justify-content:space-between;gap:12px;align-items:center;font-size:13px;background:var(--paper)}
+.cand .txt{flex:1;min-width:0}
+.cand .act{display:flex;gap:6px;flex:none}
+.mini{font-size:12px;padding:3px 10px;border:1px solid var(--line);background:var(--panel);border-radius:2px;cursor:pointer;font-family:var(--sans);color:var(--ink)}
+.mini.primary{border-color:var(--accent);color:var(--accent)}
+.mini[disabled]{opacity:.45;cursor:default}
+.tasks{margin-top:16px;border-top:1px dashed var(--line);padding-top:14px}
+.tasks .empty{font-size:12px;color:var(--faint)}
+.task{display:flex;gap:8px;align-items:baseline;font-size:13px;padding:4px 0}
+.task::before{content:"—";color:var(--accent)}
+.rest-badge{display:none;font-size:11px;background:var(--accent-soft);color:var(--accent);border-radius:999px;padding:2px 10px}
+.rest-badge.on{display:inline-block}
+
+/* week demo */
+.week{display:grid;grid-template-columns:1.35fr 1fr;gap:22px;margin-top:16px}
+.week-col h4{margin:0 0 10px;font-size:12px;color:var(--muted);letter-spacing:.04em}
+.wtask{font-size:13px;padding:8px 10px;border:1px solid var(--line);background:var(--paper);margin-bottom:7px;cursor:pointer;border-radius:2px}
+.wtask.sel{border-color:var(--ink);background:#F1EEE8}
+.wtask.linked{border-left:3px solid var(--accent);color:var(--muted)}
+.wthread{font-size:13px;padding:9px 11px;border:1px solid var(--line);background:var(--paper);margin-bottom:7px;cursor:pointer;display:flex;justify-content:space-between;gap:8px;border-radius:2px}
+.wthread:hover{border-color:var(--muted)}
+.wthread .kind{font-size:11px;color:var(--faint)}
+.week-hint{font-size:12px;color:var(--muted);margin-top:12px;min-height:18px}
+.summary-blocks{margin-top:18px;padding-top:16px;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:14px}
+.sblock{font-size:13px}
+.sblock .sl{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--faint);display:block;margin-bottom:4px}
+.sblock ul{margin:0;padding-left:18px;font-size:13px}
+
+@media (max-width:880px){
+  .wrap{grid-template-columns:1fr;gap:0;padding:32px 20px 80px}
+  nav{position:static;margin-bottom:32px;border-bottom:1px solid var(--line);padding-bottom:16px}
+  nav a{display:inline-block;padding:4px 12px 4px 0;border-left:0}
+  h1{font-size:27px}
+  .grid2,.week{grid-template-columns:1fr}
+  header{margin-bottom:36px}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+<nav id="toc">
+  <div class="nav-head">目录</div>
+  <a href="#bg">背景与目标</a>
+  <a href="#contract">产品契约</a>
+  <a href="#scope">范围</a>
+  <a href="#objects">对象与状态</a>
+  <a href="#fr">功能需求</a>
+  <a href="#rules">共享规则</a>
+  <a href="#open">待定问题</a>
+  <a href="#changelog">修订记录</a>
+</nav>
+
+<main>
+<header>
+  <div class="kicker">Product Requirements · v0.2</div>
+  <h1>Tidelog</h1>
+  <p class="lede">个人日记与复盘应用。日记照常自由地写，复盘只做短的评述；两者并行，互不吞并。每周一次压缩，每一条反复出现的问题沿时间累积成一条线。</p>
+  <div class="meta">
+    <span><b>使用者</b> 作者本人（单用户）</span>
+    <span><b>平台</b> Windows 桌面（Android 推迟）</span>
+    <span><b>日期</b> 2026-11-04 · 修订 2026-11-21</span>
+    <span><b>状态</b> 已确认</span>
+  </div>
+</header>
+
+<h2 id="bg"><span class="sec-no">01</span>背景与目标</h2>
+
+<p>研一上学期开始写日记，坚持了约三个月后中断。原因有两个，都不是毅力问题：</p>
+
+<ul>
+  <li><strong>流水账缺少激情。</strong>每天被迫把一整天复述一遍，写的动作本身没有快感。</li>
+  <li><strong>写完不回读。</strong>没有回读，记录就只进不出，不产生任何作用，于是自然停止。</li>
+</ul>
+
+<p>这次不放弃写作，而是把两件事拆开：日记继续自由地写，另起一份并行的复盘笔记。复盘不追求完整，只要求短——今天做了什么、想到了什么、心情如何。周、月、年再逐层收拢。</p>
+
+<p>产品要达成的可观察结果：</p>
+
+<ul>
+  <li>打开周复盘页，不翻原文就能说清这一周做了什么。</li>
+  <li>某天没写、或主动选择休息，不会让记录中断，也不会变成欠账。</li>
+  <li>一年后打开年度页，能指出某个问题第一次出现和最近一次出现的时间。</li>
+</ul>
+
+<p>这三条同时定义了产品的反面：不计算完成率、不统计连续天数、不排名、不给建议。进步由使用者自己衡量，应用只负责把材料整理到可被自己审视的程度。</p>
+
+<div class="rule"></div>
+
+<h2 id="contract"><span class="sec-no">02</span>产品契约</h2>
+
+<table>
+  <thead><tr><th style="width:22%">项目</th><th>定义</th></tr></thead>
+  <tbody>
+    <tr><td>使用者</td><td>单一使用者。无账号、无登录、无多用户、无协作、无分享。</td></tr>
+    <tr><td>触发</td><td>一天结束时打开应用写下几句话；周末打开周复盘整理一次。</td></tr>
+    <tr><td>核心工作</td><td>记录 → 归类 → 压缩 → 回看。四个动作构成一个闭合回路。</td></tr>
+    <tr><td>完成条件</td><td>周复盘读完，且知道本周哪几条主题线被推进了。</td></tr>
+    <tr><td>数据归属</td><td>全部数据保存在设备本地，不依赖中心服务器；可随时整体导出为不依赖本应用的格式。</td></tr>
+    <tr><td>AI 的位置</td><td>只做压缩、串联、定位与计数，不评价、不建议、不打分。</td></tr>
+    <tr><td>失败底线</td><td>AI 不可用时，记录、查看、编辑、导出全部照常可用，只有「AI 提取」和「AI 摘要」降级为手动。</td></tr>
+  </tbody>
+</table>
+
+<div class="note"><p><strong>为什么把 AI 的权限收得这么窄。</strong>复盘的价值在于以自己的眼睛冷峻地看自己。一旦 AI 输出「本周完成率 40%，低于上周」「建议提高执行力」，它就变成了一个外部的评判者和坐标系，而这恰好是这个产品要避开的东西。AI 在这里是镜子，不是教练。</p></div>
+
+<div class="rule"></div>
+
+<h2 id="scope"><span class="sec-no">03</span>范围</h2>
+
+<table>
+  <thead><tr><th style="width:14%">阶段</th><th style="width:36%">内容</th><th>理由</th></tr></thead>
+  <tbody>
+    <tr>
+      <td><strong>P0</strong></td>
+      <td>Windows 桌面端：日记录、任务提取、周复盘、主题线、导出。</td>
+      <td>核心价值是「日 → 周」的复盘闭环。先把这一层跑通并真实使用数周，再决定后面做什么。</td>
+    </tr>
+    <tr>
+      <td><strong>P1</strong></td>
+      <td>月度复盘、年度复盘。</td>
+      <td>依赖主题线在 P0 阶段积累的真实数据，否则没有可验证的素材。</td>
+    </tr>
+    <tr>
+      <td><strong>推迟</strong></td>
+      <td>Android 端（短输入、看本周摘要）。</td>
+      <td>当前只做 Windows 桌面端，等功能稳定后再做移动端适配。届时移动端的场景是一句话捕捉、心情快选、翻看本周，不是长文录入，与桌面端不是同一套界面。<span class="tag">v0.2</span></td>
+    </tr>
+    <tr>
+      <td><strong>P2</strong></td>
+      <td>局域网多端同步（无中心）。</td>
+      <td>手机与桌面不同时在线是常态，同步语义必须是「见面即同步」的增量补差，不是实时。<br>在 P0/P1 阶段，用导出文件手动搬运即可满足单机使用。</td>
+    </tr>
+  </tbody>
+</table>
+
+<h3>明确不做</h3>
+
+<table>
+  <thead><tr><th style="width:34%">不做的事</th><th>原因</th></tr></thead>
+  <tbody>
+    <tr><td>完成率、连续打卡天数、等级、徽章</td><td>把进步变成外部标准，与产品前提冲突。</td></tr>
+    <tr><td>「未完成」清单与逾期提醒</td><td>未完成会累积成负债，制造恐慌。所有记录只写「做了什么」。</td></tr>
+    <tr><td>AI 评分、AI 建议、AI 情绪分析</td><td>复盘是个体的思考，判断权不交出。</td></tr>
+    <tr><td>云端账号、跨设备漫游、Web 端</td><td>单用户产品，引入服务器即引入运维与隐私成本。</td></tr>
+    <tr><td>社交、分享、公开主页</td><td>内容私密。</td></tr>
+    <tr><td>推送提醒</td><td>强制提醒会重新制造「欠账感」。是否记录由使用者自主决定。</td></tr>
+  </tbody>
+</table>
+
+<div class="rule"></div>
+
+<h2 id="objects"><span class="sec-no">04</span>对象与状态</h2>
+
+<p>全应用只有四个对象。所有页面、统计、导出都基于它们，不再有第五种。</p>
+
+<table>
+  <thead><tr><th style="width:18%">对象</th><th style="width:34%">定义</th><th>关键字段</th></tr></thead>
+  <tbody>
+    <tr>
+      <td><strong>日记录</strong><br><span class="id">Entry</span></td>
+      <td>某一天的全部输入，一天一条，唯一。</td>
+      <td>日期；正文（可空）；心情（可空，五档）；日状态；计划（可空）；任务条目列表</td>
+    </tr>
+    <tr>
+      <td><strong>任务条目</strong><br><span class="id">Task</span></td>
+      <td>正文里表示「做成了什么」的一段文字。AI 提取的条目必须是正文的连续子串；手动条目可以脱离正文，对应「仅任务」日。<span class="tag">v0.2</span></td>
+      <td>文本、在正文中的起止位置（手动条目可空）、来源（AI 提取 / 手动）、所属线</td>
+    </tr>
+    <tr>
+      <td><strong>主题线</strong><br><span class="id">Thread</span></td>
+      <td>一个跨越时间反复出现的主题。它是结构，不是文本，因此不参与压缩。</td>
+      <td>名称、类型（事件线 / 问题线）、状态、首次提及日、最近提及日、累计提及次数</td>
+    </tr>
+    <tr>
+      <td><strong>周期摘要</strong><br><span class="id">Summary</span></td>
+      <td>某一周 / 月 / 年的压缩结果，一次生成、可被编辑。</td>
+      <td>周期类型、起止日期、正文、涉及线的快照、反复词计数、是否被编辑</td>
+    </tr>
+  </tbody>
+</table>
+
+<h3>状态</h3>
+
+<table>
+  <thead><tr><th style="width:18%">对象</th><th style="width:30%">状态</th><th>进入条件与说明</th></tr></thead>
+  <tbody>
+    <tr><td rowspan="4">日记录</td><td>未记录</td><td>当天没有任何正文、心情、任务、计划。</td></tr>
+    <tr><td>休息</td><td>使用者主动标记。仍可写一句话，但不再要求填写。</td></tr>
+    <tr><td>已记录</td><td>有正文、心情或任务中的任意一项。</td></tr>
+    <tr><td>仅任务</td><td>未写正文，直接手动添加了任务条目。条目文本由使用者输入，不要求在正文中定位。<span class="tag">决策</span><span class="tag">v0.2</span></td></tr>
+    <tr><td rowspan="3">主题线</td><td>活跃</td><td>最近 30 天内有提及。<span class="tag tbd">阈值待定</span></td></tr>
+    <tr><td>休眠</td><td>超过 30 天未提及。仅影响显示排序，不自动归档。<span class="tag tbd">阈值待定</span></td></tr>
+    <tr><td>已归档</td><td>使用者手动归档，通常是事件线结束之后。</td></tr>
+    <tr><td rowspan="3">周期摘要</td><td>未生成</td><td>周期已结束但没有生成。</td></tr>
+    <tr><td>已生成</td><td>AI 完成压缩，未被修改。</td></tr>
+    <tr><td>已编辑</td><td>使用者改写过正文。摘要一经编辑，自动重新生成不得覆盖，只能追加为「另一版」。</td></tr>
+  </tbody>
+</table>
+
+<div class="rule"></div>
+
+<h2 id="fr"><span class="sec-no">05</span>功能需求</h2>
+
+<h3>FR-01 日记录 <span class="id">P0</span></h3>
+
+<p><strong>用途。</strong>用最短的动作把今天留下来。它不要求完整，也不要求文采。</p>
+
+<p><strong>原始的四项如何落位。</strong>最初的设想是每天记四项：完成的、未完成的、思考、心情。经讨论后调整如下，不再有固定四栏。</p>
+
+<table>
+  <thead><tr><th style="width:22%">原设想</th><th style="width:26%">现在的位置</th><th>变化原因</th></tr></thead>
+  <tbody>
+    <tr><td>完成的</td><td>任务条目（FR-02）</td><td>由正文自动摘出，不必单开一栏填写。</td></tr>
+    <tr><td>未完成的</td><td>取消（R-2）</td><td>未完成会累积成负债清单，制造不必要的恐慌。多数未完成源于目标定得过高，不该被反复记账。</td></tr>
+    <tr><td>思考</td><td>正文中的自然段落，由主题线承载（FR-05）</td><td>思考的价值在于跨时间累积，不在于每周被压成一句。</td></tr>
+    <tr><td>心情</td><td>五档心情标记</td><td>自由文本无法形成年度趋势，档位只是自评，不是评分。</td></tr>
+  </tbody>
+</table>
+
+<p><strong>布局。</strong>打开应用默认落在今天。顶部是日期；中间一块自由文本区，占位提示为「今天干了啥」；下方依次是心情、计划、以及「今天休息」开关。</p>
+
+<table>
+  <thead><tr><th style="width:24%">区域</th><th>规则</th></tr></thead>
+  <tbody>
+    <tr><td>正文</td><td>可空。一段自由文本，长度不设上限，但不鼓励写长。不做字数统计、不做写作提示。</td></tr>
+    <tr><td>心情</td><td>五档：很低 / 偏低 / 一般 / 不错 / 很好。可空。选填不构成任何「今日评分」。</td></tr>
+    <tr><td>计划</td><td>自由文本，可空。<strong>没有完成 / 未完成状态，不参与任何统计，不出现在周摘要的计数里。</strong></td></tr>
+    <tr><td>今天休息</td><td>开关。打开后正文区变淡并显示「休息日」，仍可写一句话。这天的记录不会被视作中断。</td></tr>
+  </tbody>
+</table>
+
+<p><strong>处理规则。</strong></p>
+<ul>
+  <li>同一天再次打开是继续编辑，永不产生第二条记录。</li>
+  <li>保存是自动的，没有保存按钮，切换页面即落盘。</li>
+  <li>一天的边界默认在凌晨 04:00。00:00–03:59 写下的内容计入前一天，以适配熬夜场景。<span class="tag">决策</span><span class="tag tbd">具体时刻待定</span></li>
+  <li>日期与边界时间均按设备本地时区计算，不联网校时。</li>
+</ul>
+
+<p><strong>结果。</strong>记录立即可见，不弹出成功提示。</p>
+
+<div class="demo">
+  <div class="demo-bar"><span>界面示意 · FR-01 / FR-02</span><span class="live">可直接操作</span></div>
+  <div class="demo-body">
+    <div class="d-head">
+      <div class="d-date">2026年11月4日 · 周三 <span class="rest-badge" id="restBadge">休息日</span></div>
+      <label class="switch">
+        <input type="checkbox" id="restToggle">
+        <span class="track"></span>
+        <span class="switch-label">今天休息</span>
+      </label>
+    </div>
+    <textarea id="entryText" rows="4" placeholder="今天干了啥"></textarea>
+    <div class="d-row">
+      <span class="d-label">心情</span>
+      <div class="mood" id="mood">
+        <button aria-pressed="false">很低</button>
+        <button aria-pressed="false">偏低</button>
+        <button aria-pressed="false">一般</button>
+        <button aria-pressed="false">不错</button>
+        <button aria-pressed="false">很好</button>
+      </div>
+    </div>
+    <div class="d-row">
+      <span class="d-label">计划</span>
+      <input type="text" id="planInput" placeholder="明天想干点什么（可空，不计入统计）">
+    </div>
+    <button class="btn" id="extractBtn">提取任务</button>
+    <div class="cands" id="cands"></div>
+    <div class="tasks" id="taskList"><div class="empty">还没有任务条目</div></div>
+  </div>
+</div>
+
+<p><strong>异常与边界。</strong></p>
+<ul>
+  <li>正文为空、心情未选、计划为空、也打开了「休息」——允许保存，这天就是休息日。</li>
+  <li>正文为空、也未标记休息——允许保存为「未记录」，不提示、不阻止。</li>
+  <li>跨零点正在输入：以进入输入时的日期为准，不中途换天。</li>
+</ul>
+
+<h3>FR-02 任务提取 <span class="id">P0</span></h3>
+
+<p><strong>用途。</strong>把正文里「做成了什么」摘出来，成为可被周复盘引用、可被主题线关联的最小单位。</p>
+
+<p><strong>触发。</strong>正文非空时，由使用者点正文下方的「提取任务」触发一次。保存不触发提取，应用不做任何后台 AI 调用。<span class="tag">v0.2</span></p>
+
+<p><strong>处理规则。</strong></p>
+<ul>
+  <li>提取结果必须是正文中的<strong>连续子串</strong>，并带回在正文中的起止位置。不允许改写、合并、概括、补全，也不允许生成正文里没有的句子。</li>
+  <li>正文中以高亮标出候选片段，每个片段配「收下 / 忽略」两个动作。未点击视为未收下，不产生任务条目。</li>
+  <li>使用者可直接选中正文中的任意一段文字，手动建为任务条目。手动条目的来源标记为「手动」。</li>
+  <li>删除一条任务条目只删除这条条目本身，不修改正文原文。</li>
+</ul>
+
+<div class="note"><p><strong>为什么坚持「必须是原文子串」。</strong>如果 AI 把「改完第三章文献综述，顺手把引用格式统一了一下」改写成「完成了文献综述修改」，使用者就无法判断摘得对不对，几次之后就不会再信任这个功能，最后仍然手填。可溯源是它被长期使用的前提。</p></div>
+
+<p><strong>结果。</strong>收下的片段进入该日的任务条目列表，并在周复盘中成为候选内容。</p>
+
+<p><strong>异常。</strong></p>
+<ul>
+  <li>AI 不可用：按钮置灰并提示「暂时无法自动提取，可手动选取」，手动建条目的入口始终可用。</li>
+  <li>AI 返回的片段在正文中找不到对应位置：整条丢弃，不提示技术细节，只显示「未能提取」。</li>
+  <li>当天未记录或正文为空：不执行提取。</li>
+</ul>
+
+<h3>FR-03 日状态与空态语义 <span class="id">P0</span></h3>
+
+<p><strong>用途。</strong>让「那天没记」和「那天我选择了休息」在数据上分开。否则一个月后出现大量空白，无法判断是中断还是无话可说。</p>
+
+<table>
+  <thead><tr><th style="width:22%">状态</th><th style="width:30%">产生方式</th><th>在周复盘中的呈现</th></tr></thead>
+  <tbody>
+    <tr><td>休息</td><td>使用者主动打开开关</td><td>显示为「休息」条目，计入本周天数，不计入任务数</td></tr>
+    <tr><td>已记录</td><td>有正文 / 心情 / 任务</td><td>正常参与压缩</td></tr>
+    <tr><td>仅任务</td><td>只手动加了任务条目</td><td>正常参与压缩，但压缩时只有任务、没有评述</td></tr>
+    <tr><td>未记录</td><td>以上都没有</td><td>单独列出天数，不与「休息」合并，不做任何解读</td></tr>
+  </tbody>
+</table>
+
+<p>「未记录」不产生任何提示、红点或补记引导。</p>
+
+<h3>FR-04 周复盘 <span class="id">P0</span></h3>
+
+<p><strong>用途。</strong>这是整个产品唯一的「回读」入口。</p>
+
+<p><strong>触发。</strong>周期结束后的第一次打开，或手动进入。周界线为周一 00:00 至周日 23:59（受 FR-01 的日边界影响）。</p>
+
+<p><strong>页面固定四块，顺序不变。</strong></p>
+
+<table>
+  <thead><tr><th style="width:24%">区块</th><th>内容</th><th>规则</th></tr></thead>
+  <tbody>
+    <tr>
+      <td>① 本周做了什么</td>
+      <td>3–5 条概述</td>
+      <td>每条都能追溯到具体的任务条目或原文片段。没有素材时如实显示「本周没有记录任务」，不补写。</td>
+    </tr>
+    <tr>
+      <td>② 本周动过的线</td>
+      <td>每条线一行：名称、本周提及次数、最近一次是几号</td>
+      <td>只列本周有新增提及的线。休眠与归档的线不出现。</td>
+    </tr>
+    <tr>
+      <td>③ 反复出现的词</td>
+      <td>最多 5 个词，附出现次数与日期</td>
+      <td><strong>只呈现计数，不做任何解释。</strong>没有重复时不显示这一块。</td>
+    </tr>
+    <tr>
+      <td>④ 原文</td>
+      <td>默认折叠，可展开到每天</td>
+      <td>原文永远保留，摘要可以被质疑时回查。</td>
+    </tr>
+  </tbody>
+</table>
+
+<p><strong>交互：线归属。</strong>本周尚未归属的任务条目需要被归到某条线上。操作是两步：点一条任务，再点一条线；也可以选择「不归类」。归类的对象是任务条目，不是整天的记录。<span class="tag">决策</span></p>
+
+<p><strong>交互：原文挂线。</strong>「思考」不单独设栏，但它也要能上线。入口只在周复盘的 ④ 原文块：展开到某天后选中一段原文，点「挂到线」，再选一条线即完成，记为该线的一条提及。一周通常只有几次操作，因此不在日记录页提供这个入口，避免每日输入多一道工序。<span class="tag">v0.2</span></p>
+
+<div class="demo">
+  <div class="demo-bar"><span>界面示意 · FR-04 / FR-05</span><span class="live">点任务，再点线</span></div>
+  <div class="demo-body">
+    <div class="week">
+      <div class="week-col">
+        <h4>本周任务</h4>
+        <div class="wtask" data-task="1">改完第三章的文献综述</div>
+        <div class="wtask" data-task="2">把实验脚本跑通了</div>
+        <div class="wtask" data-task="3">和导师过了一遍开题结构</div>
+        <div class="wtask" data-task="4">整理了上周的访谈录音</div>
+      </div>
+      <div class="week-col">
+        <h4>主题线</h4>
+        <div class="wthread" data-thread="毕设"><span>毕设</span><span class="kind">事件</span></div>
+        <div class="wthread" data-thread="拖延"><span>拖延</span><span class="kind">问题</span></div>
+        <div class="wthread" data-thread="不归类"><span>不归类</span><span class="kind">—</span></div>
+      </div>
+    </div>
+    <div class="week-hint" id="weekHint">先点一条任务，再点一条线。</div>
+    <div class="summary-blocks">
+      <div class="sblock"><span class="sl">① 本周做了什么</span>
+        <ul>
+          <li>推进了毕设第三章，文献综述改完，实验脚本跑通。</li>
+          <li>和导师过了一次开题结构，方向暂时没有改动。</li>
+        </ul>
+      </div>
+      <div class="sblock"><span class="sl">② 反复出现的词</span>
+        <ul><li>拖延 · 5 次（11/2、11/3、11/4、11/6、11/7）</li></ul>
+      </div>
+    </div>
+  </div>
+</div>
+
+<p><strong>处理规则。</strong></p>
+<ul>
+  <li>摘要正文最多 5 条，每条一句话。不写总结陈词，不加鼓励语。</li>
+  <li>摘要生成后可自由编辑。编辑过的摘要标记为「已编辑」，之后重新生成不覆盖它，只能并列生成另一版。</li>
+  <li>生成过程中可以返回日记录页继续写，不阻塞。</li>
+</ul>
+
+<p><strong>结果。</strong>周摘要保存，本周涉及的主题线各自追加提及记录并更新最近提及日。</p>
+
+<p><strong>异常。</strong></p>
+<ul>
+  <li>本周只有休息日和未记录日：生成一条如实描述，不编造内容。</li>
+  <li>AI 不可用：只有 ① 空缺并提示「可手动填写」；③ 由本地分词计算，② 与 ④ 由本地数据渲染，三块照常。<span class="tag">v0.2</span></li>
+  <li>周中打开：显示截至当前的部分摘要，标注「本周尚未结束」。</li>
+</ul>
+
+<h3>FR-05 主题线 <span class="id">P0</span></h3>
+
+<p><strong>用途。</strong>把分散在各周、同一主题的记录串成一条贯穿时间的线。它是月度与年度复盘的唯一输入。</p>
+
+<table>
+  <thead><tr><th style="width:20%">类型</th><th style="width:36%">特征</th><th>价值</th></tr></thead>
+  <tbody>
+    <tr><td>事件线</td><td>有明确终点，做完即结束。如「毕设」「搬家」「找实习」。</td><td>告诉使用者一个阶段推进到哪了。</td></tr>
+    <tr><td>问题线</td><td>没有终点，反复出现。如「拖延」「不专注」「熬夜」。</td><td><strong>价值来自重复次数。</strong>第一次出现没有意义，第十次出现在不同月份才有意义。</td></tr>
+  </tbody>
+</table>
+
+<p><strong>创建与归属。</strong></p>
+<ul>
+  <li>线由使用者手动创建，或在周复盘中接受 AI 的提议。</li>
+  <li><strong>AI 只回答一个问题：「这条新记录像不像属于已有的某条线。」</strong>它不自动建立关联，不自动新建线，不每周重新聚类。</li>
+  <li>不每周重聚类的原因：命名会漂移——这周叫「毕设」，下周叫「论文」，再下周合并成「学业」，三个月后无法对齐，年度报告变成碎片。同时每次重跑都是全量文本，成本随使用时长线性增长。</li>
+</ul>
+
+<p><strong>思考如何被承载。</strong>正文里对知识的领会、对同一个问题的反复琢磨，不单独设栏，也不在周摘要里被压缩成一句，而是和任务一样归到线上。同一条线可以同时累积「做了什么」和「想了什么」。理由：思考要产生价值，靠的是同一条线在不同月份被反复触碰；每周压缩只会把「今天我想明白了 X」变成「本周继续思考 X」，等于什么都没留下。入口见 FR-04「原文挂线」：只在周复盘的原文块内操作，不在日记录页增加步骤。<span class="tag">v0.2</span></p>
+
+<p><strong>合并与归档。</strong></p>
+<ul>
+  <li>AI 可以提议「A 与 B 可能是同一条」，由使用者确认后合并。合并后保留可拆分的记录，允许撤销。</li>
+  <li>事件线由使用者手动标记结束并归档。</li>
+  <li>问题线不自动归档，只按「最近 30 天无提及」降为休眠显示。</li>
+</ul>
+
+<div class="warn"><p><strong>线的数量必须有人管。</strong>一年下来可能出现上百条线，年度页会变成没人读的清单。因此合并、归档是必需功能，不是可选项。判断标准：如果一条线连续三个月没有新内容、也无法合并，就提示使用者归档或删除。</p></div>
+
+<h3>FR-06 月度与年度复盘 <span class="id">P1</span></h3>
+
+<p><strong>用途。</strong>在不重新阅读原文的前提下，看更长周期的形状。</p>
+
+<p><strong>核心规则：只压缩结构，不再压缩文本。</strong></p>
+
+<ul>
+  <li>月复盘不拼接四份周摘要，而是读这一周内主题线的变化：哪些活跃、哪些休眠、哪些归档。</li>
+  <li>年复盘读每条线的完整生命周期：首次出现日、最近出现日、累计提及次数、跨越的月份。</li>
+  <li>每月与每年各保留一份可编辑的短摘要，与周摘要同一套规则。</li>
+</ul>
+
+<div class="note"><p><strong>为什么必须这样。</strong>如果月报是把四周的周报拼一遍再喂给 AI，信息会逐层稀释：周报丢掉日内细节，月报丢掉周之间的差异，到年度只剩「我今年做了毕设」。<br>而线是结构，不参与压缩，只增长。年报因此能说出「这个问题你在六月提过一次，十月又提了」，这是纯文本层层压缩永远得不出的东西。</p></div>
+
+<p><strong>判据。</strong>如果月报里出现的内容，周报里已经说过一遍、且没有新增信息，说明聚合退化了，应按缺陷处理。</p>
+
+<h3>FR-07 导出 <span class="id">P0</span></h3>
+
+<p><strong>用途。</strong>无中心架构意味着没有备份。设备损坏就是数据消失，局域网同步不能替代备份。</p>
+
+<p><strong>本地快照。</strong>除手动导出外，应用每天自动把数据库复制一份到数据目录的 <code>backups/</code>，保留最近 7 份。它不替代导出：快照仍是本应用格式，且和数据库在同一块盘上，只覆盖「误删、改坏、写库途中崩掉」这三种情况。<span class="tag">v0.2</span></p>
+
+<table>
+  <thead><tr><th style="width:22%">格式</th><th style="width:34%">内容</th><th>用途</th></tr></thead>
+  <tbody>
+    <tr><td>Markdown</td><td>按天成节，按周成章，附周期摘要</td><td>直接可读，可放进任何编辑器和网盘。</td></tr>
+    <tr><td>JSON</td><td>日记录、任务条目、主题线、周期摘要的完整结构</td><td>完整备份与将来迁移。</td></tr>
+  </tbody>
+</table>
+
+<ul>
+  <li>支持一次性导出全部，也支持按时间段导出。</li>
+  <li>导出物不得依赖本应用即可阅读；不得包含只有本应用能解析的引用。</li>
+  <li>导出的 Markdown 中，任务条目保持其在原文中的位置，摘要与原文并列。</li>
+</ul>
+
+<p><strong>结果。</strong>文件落在使用者选择的目录，文件名包含导出范围与日期。</p>
+
+<p><strong>异常。</strong>目标目录不可写时提示并保留导出设置，不丢失已选范围。</p>
+
+<h3>FR-08 多端同步 <span class="id">P2</span></h3>
+
+<p><strong>用途。</strong>桌面与手机之间搬运数据，不经过任何服务器。</p>
+
+<p><strong>同步语义：见面即同步，不是实时。</strong></p>
+
+<ul>
+  <li>两台设备各自记录「我上次与对方同步到哪个版本」。下一次处于同一局域网（或手动指定地址）时，只补差量。</li>
+  <li>手机与桌面不同时开机、不在同一 Wi-Fi，都是正常状态，应用不因此报错或提示未同步。</li>
+  <li>局域网自动发现可能被路由器或系统拦截，因此<strong>必须提供手动输入地址的入口</strong>，不能只依赖自动发现。首次配对需要双方确认一个配对码。</li>
+</ul>
+
+<p><strong>合并单位是条目，不是文件。</strong></p>
+
+<table>
+  <thead><tr><th style="width:24%">情况</th><th>处理</th></tr></thead>
+  <tbody>
+    <tr><td>两台设备各自新增了不同的记录</td><td>全部保留，按日期合并。</td></tr>
+    <tr><td>同一条记录在两台设备都被修改</td><td>保留较晚修改的一版；另一版作为「冲突副本」保留，可查看、可切回。</td></tr>
+    <tr><td>一条线在两端被改名</td><td>保留较晚的命名，旧名作为别名保留，便于检索。</td></tr>
+    <tr><td>同步中途断开</td><td>已完成的条目有效，未完成的条目下次重来，不产生半条记录。</td></tr>
+  </tbody>
+</table>
+
+<p><strong>异常。</strong></p>
+<ul>
+  <li>未发现对端：显示「未发现设备」，并提供输入地址的入口，不自动反复重试。</li>
+  <li>配对码不匹配：拒绝同步，不覆盖本地数据。</li>
+  <li>版本差异过大：先提示预计传输量，由使用者确认后再开始。</li>
+</ul>
+
+<h3>FR-09 AI 边界 <span class="id">横切</span></h3>
+
+<p>这是全应用唯一的 AI 规则，所有涉及 AI 的功能都引用本节，不再单独定义。</p>
+
+<table>
+  <thead><tr><th style="width:50%">允许</th><th>禁止</th></tr></thead>
+  <tbody>
+    <tr>
+      <td>
+        压缩一段时间内的文本；<br>
+        定位正文中的片段；<br>
+        计数与列举重复出现的词；<br>
+        提议任务条目属于哪条线；<br>
+        提议两条线可能是同一条。
+      </td>
+      <td>
+        打分、评级、排名；<br>
+        给出建议、提醒、鼓励；<br>
+        评价情绪好坏或进步退步；<br>
+        预测未来表现；<br>
+        生成使用者没有写过的内容；<br>
+        把使用者与他人或与历史做横向比较。
+      </td>
+    </tr>
+  </tbody>
+</table>
+
+<p><strong>用词黑名单。</strong>摘要与提议文本中不得出现：效率、完成率、坚持、执行力、进步、退步、优秀、不足、应该、建议、加油、继续保持、低于上周、超过平均。<span class="tag">决策</span></p>
+
+<p><strong>隐私与调用时机。</strong></p>
+<ul>
+  <li>正文只在使用者主动触发提取或生成摘要时送出，不做后台自动上传。</li>
+  <li>摘要与提议的结果保存在本地，作为普通数据对待，可编辑、可删除。</li>
+  <li>任何 AI 调用失败都不影响本地功能，只降级为手动。</li>
+</ul>
+
+<div class="rule"></div>
+
+<h2 id="rules"><span class="sec-no">06</span>共享规则</h2>
+
+<table>
+  <thead><tr><th style="width:12%">编号</th><th style="width:24%">规则</th><th>定义</th></tr></thead>
+  <tbody>
+    <tr>
+      <td class="id">R-1</td><td>日边界</td>
+      <td>默认凌晨 04:00，可调。00:00 至边界时间之间的内容计入前一天。周界随之顺延。</td>
+    </tr>
+    <tr>
+      <td class="id">R-2</td><td>没有「未完成」</td>
+      <td>全应用不存在未完成、逾期、待办状态。只记录做过的事。计划是纯文本，没有勾选、没有状态、不进统计。</td>
+    </tr>
+    <tr>
+      <td class="id">R-3</td><td>四种日状态</td>
+      <td>休息 / 已记录 / 仅任务 / 未记录。周复盘中四种呈现不同，「未记录」不与「休息」合并。</td>
+    </tr>
+    <tr>
+      <td class="id">R-4</td><td>可溯源</td>
+      <td>所有 AI 产出的任务条目必须是原文子串；所有摘要中的事实必须能指回某条记录或某条线。</td>
+    </tr>
+    <tr>
+      <td class="id">R-5</td><td>不覆盖使用者编辑</td>
+      <td>任何自动生成的内容一经编辑，重新生成不得覆盖，只能并列。</td>
+    </tr>
+    <tr>
+      <td class="id">R-6</td><td>数据所有权</td>
+      <td>数据默认只在本机。导出是内置能力，不依赖插件或网络。</td>
+    </tr>
+    <tr>
+      <td class="id">R-7</td><td>本地时间</td>
+      <td>所有日期计算使用设备本地时区，不做跨时区换算，不联网校时。</td>
+    </tr>
+  </tbody>
+</table>
+
+<div class="rule"></div>
+
+<h2 id="open"><span class="sec-no">07</span>待定问题</h2>
+
+<table>
+  <thead><tr><th style="width:8%">编号</th><th style="width:32%">问题</th><th style="width:26%">影响</th><th>结论</th></tr></thead>
+  <tbody>
+    <tr>
+      <td class="id">Q-1</td><td>心情用几档？五档是否过细</td>
+      <td>影响日输入的摩擦与年度趋势的可读性</td>
+      <td><span class="tag ok">已定</span> 五档</td>
+    </tr>
+    <tr>
+      <td class="id">Q-2</td><td>日边界默认值</td>
+      <td>影响熬夜场景下记录归属</td>
+      <td><span class="tag ok">已定</span> 04:00，可设置</td>
+    </tr>
+    <tr>
+      <td class="id">Q-3</td><td>线休眠的阈值</td>
+      <td>影响周复盘中线的显示顺序</td>
+      <td><span class="tag ok">已定</span> 30 天，仅影响排序</td>
+    </tr>
+    <tr>
+      <td class="id">Q-4</td><td>AI 提议归属的时机</td>
+      <td>在日记录时提议会增加每日摩擦</td>
+      <td>只在周复盘时批量提议</td>
+    </tr>
+    <tr>
+      <td class="id">Q-5</td><td>思考是否需要单独的呈现位置</td>
+      <td>当前随正文走、由主题线承载，周摘要不压缩它</td>
+      <td>已定：不单独设栏；在周复盘原文块里选中片段手动挂线（见 FR-04「原文挂线」）<span class="tag">v0.2</span></td>
+    </tr>
+  </tbody>
+</table>
+
+<div class="rule"></div>
+
+<h2 id="changelog"><span class="sec-no">08</span>修订记录</h2>
+
+<table>
+  <thead><tr><th style="width:10%">版本</th><th style="width:16%">日期</th><th>变更</th></tr></thead>
+  <tbody>
+    <tr>
+      <td>v0.2</td>
+      <td>2026-11-21</td>
+      <td>
+        Android 端推迟，本期只做 Windows 桌面端。<br>
+        任务提取改为手动触发，保存不再触发 AI（FR-02）。<br>
+        「必须是正文子串」收窄到 AI 条目，手动条目允许脱离正文（04、R-4）。<br>
+        「反复出现的词」改由本地分词计算，AI 不可用时不再空缺（FR-04）。<br>
+        新增「原文挂线」：周复盘原文块内选中片段挂线，作为「思考」的上线入口（FR-04、FR-05、Q-5）。<br>
+        新增本地每日快照备份，保留 7 份（FR-07）。
+      </td>
+    </tr>
+    <tr><td>v0.1</td><td>2026-11-04</td><td>初稿。</td></tr>
+  </tbody>
+</table>
+
+<p style="margin-top:32px;color:var(--faint);font-size:13px">文档结束。所有标注为「决策」的条目来自已确认的产品讨论；标注为「待定」的条目需要在开始实现前拍板。</p>
+
+</main>
+</div>
+
+<script>
+(function(){
+  var root = document;
+
+  // mood picker
+  var mood = root.getElementById('mood');
+  if (mood) {
+    mood.addEventListener('click', function(e){
+      var b = e.target.closest('button');
+      if (!b) return;
+      var was = b.getAttribute('aria-pressed') === 'true';
+      Array.prototype.forEach.call(mood.querySelectorAll('button'), function(x){
+        x.setAttribute('aria-pressed','false');
+      });
+      b.setAttribute('aria-pressed', was ? 'false' : 'true');
+    });
+  }
+
+  // rest toggle
+  var rest = root.getElementById('restToggle');
+  var badge = root.getElementById('restBadge');
+  var ta = root.getElementById('entryText');
+  if (rest && ta) {
+    rest.addEventListener('change', function(){
+      ta.classList.toggle('rest', rest.checked);
+      badge.classList.toggle('on', rest.checked);
+    });
+  }
+
+  // task extraction demo
+  var btn = root.getElementById('extractBtn');
+  var cands = root.getElementById('cands');
+  var list = root.getElementById('taskList');
+  var accepted = [];
+
+  function renderTasks(){
+    if (!list) return;
+    if (!accepted.length) {
+      list.innerHTML = '<div class="empty">还没有任务条目</div>';
+      return;
+    }
+    list.innerHTML = accepted.map(function(t){
+      return '<div class="task">' + escapeHtml(t) + '</div>';
+    }).join('');
+  }
+
+  function escapeHtml(s){
+    return s.replace(/[&<>"']/g, function(c){
+      return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
+    });
+  }
+
+  if (btn) {
+    btn.addEventListener('click', function(){
+      if (!ta || !cands) return;
+      var raw = ta.value.trim();
+      cands.innerHTML = '';
+      if (!raw) {
+        cands.innerHTML = '<div class="cand"><span class="txt">正文为空，没有可提取的内容。</span></div>';
+        return;
+      }
+      var parts = raw.split(/[。！？!?\n；;]+/).map(function(s){ return s.trim(); })
+        .filter(function(s){ return s.length > 3; });
+      var hit = parts.filter(function(s){
+        return /完|做了|写了|改了|跑了|看完|提交|整理|画|学|读|调|测|装|修|发了|过了一遍/.test(s);
+      });
+      var shown = (hit.length ? hit : parts).slice(0, 5);
+      if (!shown.length) {
+        cands.innerHTML = '<div class="cand"><span class="txt">没有找到像「完成了什么」的句子。</span></div>';
+        return;
+      }
+      cands.innerHTML = shown.map(function(s, i){
+        return '<div class="cand"><span class="txt">' + escapeHtml(s) + '</span>' +
+               '<span class="act">' +
+               '<button class="mini primary" data-i="' + i + '" data-txt="' + escapeHtml(s).replace(/"/g,'&quot;') + '">收下</button>' +
+               '<button class="mini" data-skip="1">忽略</button>' +
+               '</span></div>';
+      }).join('');
+    });
+
+    cands.addEventListener('click', function(e){
+      var b = e.target.closest('button');
+      if (!b) return;
+      var card = b.closest('.cand');
+      if (b.hasAttribute('data-skip')) {
+        card.style.opacity = '.45';
+        card.querySelectorAll('button').forEach(function(x){ x.disabled = true; });
+        return;
+      }
+      var txt = b.getAttribute('data-txt');
+      if (txt) {
+        accepted.push(txt);
+        renderTasks();
+      }
+      card.querySelectorAll('button').forEach(function(x){ x.disabled = true; });
+      b.textContent = '已收下';
+    });
+  }
+
+  // week linking demo
+  var weekHint = root.getElementById('weekHint');
+  var selTask = null;
+  var wtasks = root.querySelectorAll('.wtask');
+  var wthreads = root.querySelectorAll('.wthread');
+
+  wtasks.forEach(function(t){
+    t.addEventListener('click', function(){
+      wtasks.forEach(function(x){ x.classList.remove('sel'); });
+      t.classList.add('sel');
+      selTask = t;
+      if (weekHint) weekHint.textContent = '已选任务：' + t.textContent.trim() + '，再点一条线。';
+    });
+  });
+
+  wthreads.forEach(function(th){
+    th.addEventListener('click', function(){
+      if (!selTask) {
+        if (weekHint) weekHint.textContent = '先点一条任务，再点一条线。';
+        return;
+      }
+      var name = th.getAttribute('data-thread');
+      selTask.classList.remove('sel');
+      selTask.classList.add('linked');
+      selTask.textContent = selTask.textContent.trim() + '　→ ' + name;
+      if (weekHint) weekHint.textContent = '已归到「' + name + '」。';
+      selTask = null;
+    });
+  });
+
+  // toc active state
+  var links = Array.prototype.slice.call(root.querySelectorAll('#toc a'));
+  var targets = links.map(function(a){ return root.querySelector(a.getAttribute('href')); });
+  function sync(){
+    var y = window.scrollY + 120;
+    var idx = 0;
+    targets.forEach(function(t, i){ if (t && t.offsetTop <= y) idx = i; });
+    links.forEach(function(a, i){ a.classList.toggle('on', i === idx); });
+  }
+  window.addEventListener('scroll', sync, {passive:true});
+  sync();
+})();
+</script>
+</body>
+</html>
