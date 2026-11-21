@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Tidelog · 方向 B「夜」</title>
+<style>
+:root{
+  --bg:#14171a; --surface:#1b1f23; --line:#2a3035; --ink:#d3d8d6; --ink-2:#98a09f;
+  --faint:#6b7479; --accent:#79a8a2; --mark:rgba(121,168,162,.16);
+  --sans:"MiSans","HarmonyOS Sans SC","Microsoft YaHei UI",system-ui,sans-serif;
+  --mono:"JetBrains Mono",Consolas,ui-monospace,monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{background:var(--bg);color:var(--ink);font-family:var(--sans);font-size:15px;line-height:1.65;-webkit-font-smoothing:antialiased}
+.app{display:grid;grid-template-columns:64px 1fr;min-height:100%}
+
+/* 左侧竖栏 */
+.rail{border-right:1px solid var(--line);padding:26px 0;display:flex;flex-direction:column;align-items:center;gap:26px;position:sticky;top:0;height:100vh}
+.rail .logo{width:26px;height:26px;border:1px solid var(--accent);border-radius:50%;display:grid;place-items:center;font-size:11px;color:var(--accent);font-family:var(--mono)}
+.rail a{writing-mode:vertical-rl;text-decoration:none;color:var(--faint);font-size:12.5px;letter-spacing:.22em;padding:2px}
+.rail a.on{color:var(--ink)}
+.rail a.on::after{content:"";display:block;width:1px;height:12px;background:var(--accent);margin:6px auto 0}
+.rail .btm{margin-top:auto;display:flex;flex-direction:column;align-items:center;gap:10px;color:var(--faint);font-size:11px}
+
+.page{padding:44px 52px 90px;max-width:760px}
+.dtop{display:flex;align-items:baseline;gap:14px}
+.dtop .d{font-family:var(--mono);font-size:24px;letter-spacing:.04em;color:var(--ink)}
+.dtop .w{font-size:13px;color:var(--faint)}
+.dtop .rest{margin-left:auto;display:flex;align-items:center;gap:9px;cursor:pointer;font-size:12.5px;color:var(--faint);user-select:none}
+.dtop .rest .sw{width:28px;height:15px;border-radius:9px;background:var(--surface);border:1px solid var(--line);position:relative}
+.dtop .rest .sw::after{content:"";position:absolute;width:9px;height:9px;border-radius:50%;background:var(--faint);top:2.5px;left:3px;transition:.16s}
+.dtop .rest[aria-checked="true"]{color:var(--ink)}
+.dtop .rest[aria-checked="true"] .sw{background:rgba(121,168,162,.25);border-color:var(--accent)}
+.dtop .rest[aria-checked="true"] .sw::after{left:15px;background:var(--accent)}
+
+.blk{margin-top:34px}
+.lbl{font-family:var(--mono);font-size:10.5px;letter-spacing:.2em;color:var(--faint);text-transform:uppercase;margin-bottom:9px}
+.body{font-size:16.5px;line-height:1.9;min-height:112px;outline:none;color:var(--ink)}
+.body .cand{background:var(--mark);box-shadow:inset 0 -1px 0 var(--accent)}
+.mood{display:flex;align-items:flex-end;gap:22px;padding:2px 0 4px}
+.mood button{all:unset;cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:7px;color:var(--faint);font-size:12px}
+.mood .bar{width:4px;height:14px;background:var(--line);border-radius:2px;transition:.15s}
+.mood button[aria-checked="true"] .bar{height:26px;background:var(--accent)}
+.mood button[aria-checked="true"]{color:var(--ink)}
+.plan{font-size:14px;color:var(--ink-2);outline:none}
+
+.act{display:flex;gap:10px;margin-top:14px}
+.btn{border:1px solid var(--line);background:transparent;color:var(--ink-2);font:inherit;font-size:12.5px;padding:6px 13px;border-radius:5px;cursor:pointer}
+.btn:hover{border-color:var(--accent);color:var(--ink)}
+.btn.dim{color:var(--faint);border-style:dashed}
+
+.tasks{display:flex;flex-direction:column;gap:2px;margin-top:6px}
+.task{display:flex;gap:12px;align-items:baseline;padding:9px 12px;border-radius:5px;cursor:pointer;border-left:2px solid transparent}
+.task:hover{background:var(--surface)}
+.task .t{font-size:14.5px}
+.task .th{margin-left:auto;font-family:var(--mono);font-size:10.5px;color:var(--faint);letter-spacing:.06em}
+.task[aria-selected="true"]{background:var(--surface);border-left-color:var(--accent)}
+.hint{font-size:11.5px;color:var(--faint);margin-top:10px}
+
+/* 周复盘：两列 */
+.week{margin-top:78px;padding-top:30px;border-top:1px solid var(--line)}
+.week .hd{display:flex;align-items:baseline;gap:14px}
+.week .hd .d{font-family:var(--mono);font-size:19px;color:var(--ink)}
+.week .hd .s{font-size:12px;color:var(--faint)}
+.grid{display:grid;grid-template-columns:1fr 236px;gap:34px;margin-top:26px}
+.sec{margin-bottom:22px}
+.sec h4{margin:0 0 8px;font-family:var(--mono);font-size:10.5px;letter-spacing:.18em;color:var(--faint);font-weight:400}
+.sec ul{margin:0;padding:0;list-style:none}
+.sec li{font-size:15px;line-height:1.8;padding:4px 0;border-bottom:1px solid var(--line)}
+.sec li:last-child{border-bottom:none}
+.lines{display:flex;flex-direction:column;gap:7px}
+.lrow{display:flex;align-items:center;gap:8px;font-size:13.5px}
+.lrow .dot{width:5px;height:5px;border-radius:50%;background:var(--accent);flex:none}
+.lrow .dot.q{background:#b0836a}
+.lrow .n{color:var(--ink)}
+.lrow .k{font-family:var(--mono);font-size:10px;color:var(--faint);border:1px solid var(--line);border-radius:3px;padding:0 4px}
+.lrow .c{margin-left:auto;font-family:var(--mono);font-size:11px;color:var(--faint)}
+details summary{cursor:pointer;font-size:12px;color:var(--faint);outline:none}
+details p{font-size:14px;color:var(--ink-2);margin:9px 0;padding-left:12px;border-left:1px solid var(--line)}
+.note{font-size:11.5px;color:var(--faint);margin-top:64px;border-top:1px solid var(--line);padding-top:14px;line-height:1.75}
+</style>
+</head>
+<body>
+<div class="app">
+
+  <aside class="rail">
+    <div class="logo">T</div>
+    <a href="#" class="on">今天</a>
+    <a href="#">本周</a>
+    <a href="#">线</a>
+    <a href="#">设置</a>
+    <div class="btm"><span>本地</span></div>
+  </aside>
+
+  <main class="page">
+    <div class="dtop">
+      <span class="d">2026.11.04</span><span class="w">周三</span>
+      <span class="rest" role="switch" aria-checked="false" id="rest"><i class="sw"></i><span id="restTxt">今天休息</span></span>
+    </div>
+
+    <div class="blk">
+      <div class="lbl">今天</div>
+      <div class="body" contenteditable="true" spellcheck="false">今天改完了第三章的文献综述。把实验脚本跑通了。下午有点拖，刷了两小时手机。</div>
+      <div class="act"><button class="btn" id="extract">提取任务</button></div>
+    </div>
+
+    <div class="blk">
+      <div class="lbl">心情</div>
+      <div class="mood" id="mood">
+        <button role="radio" aria-checked="false"><i class="bar"></i>很低</button>
+        <button role="radio" aria-checked="false"><i class="bar"></i>偏低</button>
+        <button role="radio" aria-checked="false"><i class="bar"></i>一般</button>
+        <button role="radio" aria-checked="true"><i class="bar"></i>不错</button>
+        <button role="radio" aria-checked="false"><i class="bar"></i>很好</button>
+      </div>
+    </div>
+
+    <div class="blk">
+      <div class="lbl">计划</div>
+      <div class="plan" contenteditable="true">明天想把实验数据整理一下</div>
+    </div>
+
+    <div class="blk">
+      <div class="lbl">任务条目</div>
+      <div class="tasks">
+        <div class="task" aria-selected="false"><span class="t">改完第三章的文献综述</span><span class="th">毕设</span></div>
+        <div class="task" aria-selected="false"><span class="t">把实验脚本跑通了</span><span class="th">未归类</span></div>
+      </div>
+      <div class="hint">先点一条任务，再点一条线。</div>
+    </div>
+
+    <div class="week">
+      <div class="hd"><span class="d">W45</span><span class="s">11/02 – 11/08 · 本周尚未结束</span></div>
+
+      <div class="grid">
+        <div>
+          <div class="sec">
+            <h4>① 本周做了什么</h4>
+            <ul>
+              <li>推进了毕设第三章，文献综述改完，实验脚本跑通。</li>
+              <li>和导师过了一次开题结构，方向暂时没有改动。</li>
+            </ul>
+          </div>
+
+          <div class="sec">
+            <h4>② 本周动过的线</h4>
+            <div class="lines">
+              <div class="lrow"><i class="dot"></i><span class="n">毕设</span><span class="k">事件</span><span class="c">3 次 · 11/06</span></div>
+              <div class="lrow"><i class="dot q"></i><span class="n">拖延</span><span class="k">问题</span><span class="c">5 次 · 11/07</span></div>
+              <div class="lrow"><i class="dot"></i><span class="n">访谈</span><span class="k">事件</span><span class="c">1 次 · 11/05</span></div>
+            </div>
+          </div>
+
+          <div class="sec">
+            <h4>③ 反复出现的词</h4>
+            <div style="font-size:15px">拖延 <span style="font-family:var(--mono);font-size:11px;color:var(--accent)">5 次</span>
+              <div style="font-size:11.5px;color:var(--faint);margin-top:4px">11/02、11/03、11/04、11/06、11/07</div>
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <div class="sec">
+            <h4>④ 原文</h4>
+            <details open><summary>收起</summary>
+              <p>11/06 周四 · 和导师过了一遍开题结构，方向没动。</p>
+              <p>11/05 周三 · 整理了上周的访谈录音。</p>
+            </details>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="note">方向 B「夜」：深色、无衬线、左侧竖排导航、本周用双列（内容 / 原文）。设计意图是夜里写字不刺眼，暗底低对比让注意力落在正文而不是界面上。唯一的彩度用在「选中」和线的类型上。</div>
+  </main>
+</div>
+
+<script>
+(function(){
+  var rest=document.getElementById('rest'), txt=document.getElementById('restTxt');
+  rest.addEventListener('click',function(){
+    var on=rest.getAttribute('aria-checked')==='true';
+    rest.setAttribute('aria-checked',String(!on)); txt.textContent=!on?'休息日':'今天休息';
+    document.querySelector('.body').style.opacity=!on?'.45':'1';
+  });
+  var mood=document.getElementById('mood');
+  mood.addEventListener('click',function(e){
+    var b=e.target.closest('button'); if(!b) return;
+    [].forEach.call(mood.querySelectorAll('button'),function(n){n.setAttribute('aria-checked','false')});
+    b.setAttribute('aria-checked','true');
+  });
+  [].forEach.call(document.querySelectorAll('.task'),function(t){
+    t.addEventListener('click',function(){
+      var on=t.getAttribute('aria-selected')==='true';
+      [].forEach.call(document.querySelectorAll('.task'),function(x){x.setAttribute('aria-selected','false')});
+      t.setAttribute('aria-selected',String(!on));
+    });
+  });
+})();
+</script>
+</body>
+</html>
