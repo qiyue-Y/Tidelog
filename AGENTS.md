@@ -15,6 +15,7 @@ Windows 桌面端（Tauri 2 + Rust + Vue 3 + TS），**Android 与多端同步�
 | `PRD.html` v0.2 | 产品定义，**唯一事实源**。含明确不做的事 | 任何需求判断有疑问时 |
 | `docs/SPECS/SPEC-001-tidelog-core.md` v0.2 | 技术设计：选型、表结构、命令契约、不变量、AI 规则 | 动手写代码前必读 |
 | `docs/research/ai-iteration-workflow.md` | 迭代节奏调研（外部资料） | 调整工作流程时参考 |
+| `docs/PROGRESS.md` | 当前阶段、下一步、已知缺口 | **每轮开工第一件事读它**，收尾时改它 |
 | `ui/direction-*.html` | 三个界面方向静态稿 | 确认视觉方向后，token 搬进 `src/styles/` |
 
 PRD 说做什么，SPEC 说怎么落地。两者冲突时以 PRD 为准，并回来改 SPEC。
