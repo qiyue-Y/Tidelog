@@ -1,14 +1,15 @@
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { getEntry, getLogicalDate, saveEntry } from "./api/entries";
 import { ping } from "./api/ping";
 import { resolveTheme, THEME_KEY, type Theme } from "./lib/theme";
 
 type PingState = "checking" | "ok" | "error";
+type LoadState = "loading" | "ready" | "error";
+type SaveState = "idle" | "pending" | "saving" | "saved" | "error";
 
-const now = new Date();
 const weekdays = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
-const dateLabel = `${now.getMonth() + 1} 月 ${now.getDate()} 日`;
-const weekday = weekdays[now.getDay()];
+const moods = ["很低", "偏低", "一般", "不错", "很好"] as const;
 
 const theme = ref<Theme>(
   resolveTheme(
@@ -16,12 +17,51 @@ const theme = ref<Theme>(
     window.matchMedia("(prefers-color-scheme: dark)").matches,
   ),
 );
+const dateKey = ref("");
+const dateLabel = ref("—");
+const weekday = ref("");
 const isRest = ref(false);
 const mood = ref<number | null>(null);
-const moods = ["很低", "偏低", "一般", "不错", "很好"] as const;
+const bodyText = ref("");
+const planText = ref("");
+const taskCount = ref(0);
+const bodyEl = ref<HTMLElement | null>(null);
+const planEl = ref<HTMLElement | null>(null);
+const loadState = ref<LoadState>("loading");
+const saveState = ref<SaveState>("idle");
+const loadError = ref("");
+const saveError = ref("");
 const pingState = ref<PingState>("checking");
 const pingText = ref("连接中");
 const pingTitle = ref("正在检查 Rust 通道");
+
+let saveTimer: number | null = null;
+let saveInFlight = false;
+let saveQueued = false;
+
+const saveLabel = computed(() => {
+  if (loadState.value === "loading") return "读取中…";
+  if (loadState.value === "error") return "读取失败";
+  if (saveState.value === "saving") return "保存中…";
+  if (saveState.value === "error") return "保存失败";
+  if (saveState.value === "pending") return "未保存";
+  if (saveState.value === "saved") return "已保存";
+  return "";
+});
+
+function formatDate(key: string): { label: string; weekday: string } {
+  const [year, month, day] = key.split("-").map(Number);
+  if (!year || !month || !day) return { label: "—", weekday: "" };
+  const date = new Date(year, month - 1, day);
+  return {
+    label: `${month} 月 ${day} 日`,
+    weekday: weekdays[date.getDay()] ?? "",
+  };
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
 
 function setTheme(next: Theme, persist = true) {
   theme.value = next;
@@ -33,12 +73,104 @@ function toggleTheme() {
   setTheme(theme.value === "dark" ? "light" : "dark");
 }
 
+async function loadToday() {
+  loadState.value = "loading";
+  loadError.value = "";
+  try {
+    // 逻辑日由 Rust 算，前端不重复实现 04:00 边界。
+    const logical = await getLogicalDate();
+    const date = logical.date;
+    dateKey.value = date;
+    const formatted = formatDate(date);
+    dateLabel.value = formatted.label;
+    weekday.value = formatted.weekday;
+
+    const entry = await getEntry(date);
+    bodyText.value = entry?.body ?? "";
+    planText.value = entry?.plan ?? "";
+    isRest.value = entry?.isRest ?? false;
+    mood.value = entry?.mood ? entry.mood - 1 : null;
+    taskCount.value = entry?.tasks.length ?? 0;
+    if (bodyEl.value) bodyEl.value.innerText = bodyText.value;
+    if (planEl.value) planEl.value.innerText = planText.value;
+
+    loadState.value = "ready";
+    saveState.value = "saved";
+  } catch (error) {
+    loadState.value = "error";
+    loadError.value = errorMessage(error);
+  }
+}
+
+async function runSave() {
+  if (loadState.value !== "ready" || !dateKey.value) return;
+  if (saveInFlight) {
+    saveQueued = true;
+    return;
+  }
+
+  saveInFlight = true;
+  saveError.value = "";
+  while (saveQueued) {
+    saveQueued = false;
+    saveState.value = "saving";
+    try {
+      await saveEntry({
+        date: dateKey.value,
+        body: bodyText.value,
+        mood: mood.value === null ? null : mood.value + 1,
+        plan: planText.value,
+        isRest: isRest.value,
+      });
+      saveState.value = "saved";
+    } catch (error) {
+      saveState.value = "error";
+      saveError.value = errorMessage(error);
+      break;
+    }
+  }
+  saveInFlight = false;
+}
+
+function scheduleSave() {
+  if (loadState.value !== "ready") return;
+  saveState.value = "pending";
+  saveQueued = true;
+  if (saveTimer !== null) window.clearTimeout(saveTimer);
+  saveTimer = window.setTimeout(() => {
+    saveTimer = null;
+    void runSave();
+  }, 800);
+}
+
+function flushSave() {
+  if (loadState.value !== "ready") return;
+  if (saveTimer !== null) {
+    window.clearTimeout(saveTimer);
+    saveTimer = null;
+  }
+  saveQueued = true;
+  void runSave();
+}
+
+function onBodyInput(event: Event) {
+  bodyText.value = (event.target as HTMLElement).innerText;
+  scheduleSave();
+}
+
+function onPlanInput(event: Event) {
+  planText.value = (event.target as HTMLElement).innerText;
+  scheduleSave();
+}
+
 function toggleRest() {
   isRest.value = !isRest.value;
+  flushSave();
 }
 
 function pickMood(index: number) {
   mood.value = mood.value === index ? null : index;
+  flushSave();
 }
 
 async function checkPing() {
@@ -53,14 +185,24 @@ async function checkPing() {
   } catch (error) {
     pingState.value = "error";
     pingText.value = "未连接";
-    const message = error instanceof Error ? error.message : String(error);
-    pingTitle.value = `${message}；点击重试`;
+    pingTitle.value = `${errorMessage(error)}；点击重试`;
   }
+}
+
+function beforeUnload() {
+  flushSave();
 }
 
 onMounted(() => {
   document.documentElement.dataset.theme = theme.value;
+  window.addEventListener("beforeunload", beforeUnload);
   void checkPing();
+  void loadToday();
+});
+
+onBeforeUnmount(() => {
+  window.removeEventListener("beforeunload", beforeUnload);
+  if (saveTimer !== null) window.clearTimeout(saveTimer);
 });
 </script>
 
@@ -121,21 +263,21 @@ onMounted(() => {
             </svg>
             今天
           </button>
-          <button class="nav-item" type="button" disabled title="第 2 轮">
+          <button class="nav-item" type="button" disabled title="后续轮次">
             <svg viewBox="0 0 24 24">
               <rect x="3" y="5" width="18" height="16" rx="2" />
               <path d="M8 3v4M16 3v4M3 10h18" />
             </svg>
             本周
           </button>
-          <button class="nav-item" type="button" disabled title="第 3 轮">
+          <button class="nav-item" type="button" disabled title="后续轮次">
             <svg viewBox="0 0 24 24">
               <path d="M10 13a5 5 0 0 0 7.5.5l2-2a5 5 0 0 0-7-7l-1.2 1.2" />
               <path d="M14 11a5 5 0 0 0-7.5-.5l-2 2a5 5 0 0 0 7 7l1.2-1.2" />
             </svg>
             线
           </button>
-          <button class="nav-item" type="button" disabled title="第 2 轮">
+          <button class="nav-item" type="button" disabled title="后续轮次">
             <svg viewBox="0 0 24 24">
               <circle cx="12" cy="12" r="3" />
               <path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.6V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.6 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.6-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.6-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.6V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.6 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.6 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" />
@@ -152,7 +294,7 @@ onMounted(() => {
             </svg>
             数据只在本机
           </div>
-          <p>没有账号，也不上传。第 1 轮暂不落盘。</p>
+          <p>没有账号，也不上传。记录保存在本机数据库。</p>
         </div>
       </aside>
 
@@ -170,6 +312,8 @@ onMounted(() => {
                 role="switch"
                 type="button"
                 :aria-checked="isRest"
+                :disabled="loadState !== 'ready'"
+                :title="loadState === 'ready' ? '切换休息日' : '正在读取记录'"
                 @click="toggleRest"
               >
                 <span class="track"></span>
@@ -178,23 +322,35 @@ onMounted(() => {
             </div>
           </div>
 
+          <p v-if="loadState === 'error'" class="load-error">
+            读取记录失败：{{ loadError }}
+          </p>
+
           <section class="card entry">
-            <div class="card-head"><span class="label">今天</span></div>
+            <div class="card-head">
+              <span class="label">今天</span>
+              <span class="save-state" :class="saveState" :title="saveError">
+                {{ saveLabel }}
+              </span>
+            </div>
             <div
+              ref="bodyEl"
               class="body"
-              contenteditable="true"
+              :contenteditable="loadState === 'ready'"
               spellcheck="false"
               role="textbox"
               aria-multiline="true"
               aria-label="今天的正文"
               data-placeholder="今天干了啥"
               :style="{ opacity: isRest ? 0.55 : 1 }"
+              @input="onBodyInput"
+              @blur="flushSave"
             ></div>
             <div class="entry-foot">
-              <button class="btn" type="button" disabled title="第 2 轮接入 AI 提取">
+              <button class="btn" type="button" disabled title="任务提取在后续轮次">
                 提取任务
               </button>
-              <span class="foot-hint">第 2 轮接入 AI 提取</span>
+              <span class="foot-hint">任务提取在后续轮次</span>
             </div>
           </section>
 
@@ -208,6 +364,7 @@ onMounted(() => {
                   type="button"
                   role="radio"
                   :aria-checked="mood === index"
+                  :disabled="loadState !== 'ready'"
                   @click="pickMood(index)"
                 >
                   {{ item }}
@@ -218,25 +375,28 @@ onMounted(() => {
             <section class="card plan-card">
               <div class="card-head"><span class="label">计划</span></div>
               <div
+                ref="planEl"
                 class="plan"
-                contenteditable="true"
+                :contenteditable="loadState === 'ready'"
                 spellcheck="false"
                 role="textbox"
                 aria-multiline="true"
                 aria-label="明天的计划"
                 data-placeholder="明天想干点什么（可空）"
+                @input="onPlanInput"
+                @blur="flushSave"
               ></div>
             </section>
 
             <section class="card tasks-card">
               <div class="card-head">
-                <span class="label">任务条目</span><span class="count">0 条</span>
+                <span class="label">任务条目</span><span class="count">{{ taskCount }} 条</span>
               </div>
               <p class="empty">还没有任务条目。</p>
             </section>
           </div>
 
-          <p class="proto-note">第 1 轮：窗口、侧栏与 Rust 通道已接通；数据暂不落盘。</p>
+          <p class="proto-note">第 2 轮：正文、心情、计划、休息已落盘；任务、周复盘未接。</p>
         </div>
       </main>
     </div>
@@ -397,6 +557,7 @@ html[data-theme="dark"] .ping.error .dot { background: #ff8a80; }
   border-color: transparent;
 }
 .switch[aria-checked="true"] { color: var(--ink); }
+.switch:disabled { opacity: 0.5; cursor: not-allowed; }
 
 .shell {
   flex: 1;
@@ -546,6 +707,12 @@ html[data-theme="dark"] .ping.error .dot { background: #ff8a80; }
   gap: 16px;
   padding-bottom: 4px;
 }
+.load-error {
+  margin: -6px 0 16px;
+  font-size: 12px;
+  color: #b42318;
+}
+html[data-theme="dark"] .load-error { color: #ff8a80; }
 
 .card {
   background: var(--card);
@@ -575,6 +742,14 @@ html[data-theme="dark"] .ping.error .dot { background: #ff8a80; }
   border-radius: 999px;
   padding: 2px 7px;
 }
+.save-state {
+  margin-left: auto;
+  font-size: 10.5px;
+  color: var(--muted);
+}
+.save-state.saving { color: var(--accent); }
+.save-state.error { color: #b42318; }
+html[data-theme="dark"] .save-state.error { color: #ff8a80; }
 
 .entry { padding: 22px 24px 18px; }
 .entry:focus-within {
@@ -671,6 +846,7 @@ html[data-theme="dark"] .ping.error .dot { background: #ff8a80; }
   font-weight: 600;
   box-shadow: 0 1px 2px rgba(38, 37, 30, 0.12);
 }
+.mood button:disabled { opacity: 0.5; cursor: not-allowed; }
 html[data-theme="dark"] .mood button[aria-checked="true"] {
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
 }

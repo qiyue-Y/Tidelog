@@ -2,20 +2,20 @@
 
 给下一次接手这个仓库的 Agent 看的。只写「从代码里读不出来的东西」。
 
-> 最后整理：2026-11-21（方向 D 定稿、ego lite 链接修复后）。
+> 最后整理：2026-11-22（DSH 工作区删除、ACL 清理、SQLite 回 bundled 后）。
 
 ## 这是什么
 
 个人日记 + 周复盘桌面应用。单用户、无账号、数据只在本机。
 Windows 桌面端（Tauri 2 + Rust + Vue 3 + TypeScript）。**Android 与多端同步已推迟，本期不写。**
-当前阶段：第 1 轮已通过（Tauri 2 骨架、D 外壳、`ping=pong`、tokens、明暗切换、三条门禁、人工确认）。下一步第 2 轮：逻辑日 + entries 读写；数据尚未落盘。每轮开工第一件事读 `docs/PROGRESS.md`。
+当前阶段：第 2 轮 2a 完成（SQLite `rusqlite bundled` + 迁移、逻辑日、entries 读写、自动保存，真实窗口已验证保存与重载）；2026-11-22 已恢复被 DSH 沙箱污染的工作区环境。下一步 2b：单实例、主题偏好迁 `meta`、补齐 mock 面；任务提取仍在后续轮次。每轮开工第一件事读 `docs/PROGRESS.md`。
 
 ## 文档地图（读哪个）
 
 | 文件 | 是什么 | 什么时候读 |
 |---|---|---|
 | `PRD.html` v0.4 | 产品定义，**唯一事实源**。含明确不做的事 | 任何需求判断有疑问时 |
-| `docs/SPECS/SPEC-001-tidelog-core.md` v0.4 | 技术设计：选型、表结构、命令契约、不变量、AI 规则 | 动手写代码前必读 |
+| `docs/SPECS/SPEC-001-tidelog-core.md` v0.6 | 技术设计：选型、表结构、命令契约、不变量、AI 规则 | 动手写代码前必读 |
 | `docs/research/ai-iteration-workflow.md` | 迭代节奏调研（外部资料） | 调整工作流程时参考 |
 | `docs/PROGRESS.md` | 当前阶段、下一步、已知缺口 | **每轮开工第一件事读它**，收尾时改它 |
 | `ui/README.md` | 方向 D 定稿、明暗主题、token 清单与落地方式 | 改界面前读 |
@@ -58,6 +58,8 @@ PRD 说做什么，SPEC 说怎么落地。两者冲突时以 PRD 为准，并回
 - Tauri 窗口在 Windows 上跑 WebView2，内核是 Edge/Chromium；这是背景知识，不再决定截图工具。
 - 在 DSH 沙箱内启动 Chromium 可能报 `mojo platform_channel: 拒绝访问`（要建命名管道）；需要申请沙箱外执行。
 - 在当前 Qoder 执行环境启动 Tauri：默认 WebView2 数据目录（`%LOCALAPPDATA%`）会被拒（os error 5）；先设 `WEBVIEW2_USER_DATA_FOLDER` 到项目内 `.tmp/webview2-run`（Git Bash：`WEBVIEW2_USER_DATA_FOLDER="$PWD/.tmp/webview2-run" npm run smoke`）。正常桌面终端先试原命令。
+- 本地库用 **rusqlite `bundled`**（编译内置 SQLite），不再依赖 Windows 自带 `winsqlite3`。2026-11-22 用户从 DSH 删掉 Tidelog 工作区后，用 `icacls "…" /reset` 清掉根目录的 DSH capability ACE 与 `Everyone` deny，再用 `icacls "…" /setintegritylevel "(CI)(OI)Medium"` 设根标签；Windows 把变化传给继承子项，抽查 `.git`、`node_modules`、`target`、build-script 均为 Medium。旧 target 已 `cargo clean`。Git Bash 下 `icacls` 的参数前要加 `MSYS_NO_PATHCONV=1`。
+- 本机 VS18 BuildTools 的 `vcvars64.bat` 仍会报错，且当前 agent shell 不自动加载 VS 环境。跑 `cargo` / `npm run smoke` 前先从 x64 Native Tools 命令提示符启动，或手动设 `PATH` / `INCLUDE` / `LIB`（MSVC `14.51.36231`、Windows SDK `10.0.26100.0`）。已验证该环境能编 `bundled`，`check:rs` 8 个测试通过；`check:rs` / `smoke` 不再设 `SQLITE3_*`。
 - Tauri 构建两层：`vite build` 出静态文件 → `cargo build` 嵌入二进制。便宜的前端检查先跑，贵的 Rust 编译后跑。
 - Tauri 2 的 ACL（Access Control List，访问控制列表）写在 `src-tauri/capabilities/*.json`；没写是运行时拒绝，不是编译错误。mock IPC 通过 ≠ 真机能跑。
 

@@ -3,8 +3,8 @@
 | 项 | 值 |
 |---|---|
 | 状态 | 已确认 |
-| 版本 | 0.4 |
-| 日期 | 2026-11-21 |
+| 版本 | 0.6 |
+| 日期 | 2026-11-22 |
 | 关联 | `PRD.html` v0.4 |
 | 覆盖范围 | Windows 桌面端 P0 详细到可直接实现；月/年复盘只定契约；Android 与多端同步暂不实现 |
 | 平台 | Windows 桌面（Tauri 2） |
@@ -24,7 +24,7 @@
 | 组件库 | 不用 | 全部界面只有 4 个页面，引入组件库带来的主题改造成本高于自己写 | Naive UI / Element Plus |
 | 界面与主题 | 方向 D「Lumen」+ 明暗两套 token | macOS 式圆角窗口、左侧栏、卡片分区，蓝色为唯一强调色；暗色服务夜间书写，不改变布局 | A「纸」、B「夜」、C「刻」、E「Broadsheet」、F「Acid Forest」（见 `ui/README.md`） |
 | 状态 | Pinia | 与 Vue 3 配套，够用 | 全局单例、无状态管理 |
-| 本地库 | SQLite，`rusqlite`（`bundled` 特性） | 编译期内置 SQLite，Windows 与 Android 同一份代码，无需系统库 | `sqlx`（异步收益在单用户场景不存在，配置更复杂）、文件 + JSON（无法做增量与冲突） |
+| 本地库 | SQLite，`rusqlite` + `bundled` | 编译内置 SQLite，不依赖系统 `winsqlite3.dll`。2026-11-22 已从 DSH 删除 Tidelog 工作区并清掉其 ACL/Low 标签，`cl.exe` 可正常执行 `c1.dll`；`check:rs` 8 个测试通过。本机 VS18 的 `vcvars64.bat` 仍坏，未加载 VS 环境的 shell 需手动设 MSVC `PATH/INCLUDE/LIB` | `winsqlite3`（仅当 C 工具链不可用）、`sqlx`、文件 + JSON |
 | 迁移 | 手写 SQL 文件 + `rusqlite` 执行，版本号存 `meta` | 不引入额外 crate，迁移逻辑十行 | refinery（依赖过大） |
 | 时间 | 本地时间计算用 `chrono`，存库用 UTC ISO8601 | 日期计算天然是本地语义 | 全 UTC（逻辑日会错） |
 | 中文分词 | `jieba-rs`，只取名词类词性 | 「反复出现的词」必须可复现、不依赖网络 | 交给 AI（不可复现、每次结果不同） |
@@ -292,10 +292,13 @@ struct AppError { code: String, message: String }
 
 | 命令 | 入参 | 出参 | 说明 |
 |---|---|---|---|
+| `get_logical_date` | — | `{ date, weekStart }` | 按本地时间与 04:00 边界返回今天归属日与周起点；前端不自己算 |
 | `get_entry` | `date: string` | `EntryWithTasks \| null` | 不存在返回 null，不自动建行 |
 | `save_entry` | `date, body, mood, plan, isRest` | `EntryWithTasks` | 不存在则创建；保存后重新校验任务子串 |
 | `list_entries` | `from, to` | `EntryBrief[]` | 只回日期、是否休息、是否有正文、任务数，给周视图用 |
 | `delete_entry` | `date` | `void` | 软删除 |
+
+`EntryWithTasks` = `id, date, body, mood, isRest, plan, tasks`。2a 阶段 `tasks` 为空数组，任务表已建但还没有命令写入。
 
 `save_entry` 的副作用顺序固定：写 entries → 重新校验该日所有任务 → 返回最新状态。
 
@@ -621,6 +624,7 @@ else                                    → 并发修改
 - 子串校验：中文、emoji（代理对）、换行、重复出现取第一处、越界、空串。
 - UTF-16 偏移与 Rust `char` 偏移互转，含 4 字节字符。
 - 合并状态机：§7.3 六个分支逐条断言，含并发落败进 `conflict_copies`。
+- entries：插入/读取往返、同日第二次写入的 `version_id` / `base_version_id` / `seq`、非法日期与心情拒绝。
 - 导出：固定一组数据，比对生成的 Markdown 全文（golden 文件）。
 - 词频：停用词过滤、单字丢弃、专有名词保留。
 - 手动条目（`char_*` 为 NULL）不参与子串校验，正文改动后不被置 `stale`。
@@ -630,6 +634,7 @@ else                                    → 并发修改
 - 候选高亮的偏移在含 emoji 的正文里不偏位。
 - 心情取消选择、休息开关联动正文样式。
 - 周视图在 AI 报错时仍渲染本地块。
+- `src/api/entries.ts` 的 invoke 封装：`get_logical_date` / `get_entry` / `save_entry` 的命令名与 camelCase 参数。
 - 明暗切换：只改 `data-theme`；切换前后栏宽、字号不变；重开保留上次选择。
 - 最小窗口 900×600：侧栏 + 主内容不横向溢出；390 宽侧栏变底部标签栏且正文区不可横向滚动。
 
@@ -682,6 +687,8 @@ S-1、S-4 已在 v0.2 拍板（见上表）。以下三项来自 PRD 的待定�
 
 | 版本 | 日期 | 变更 |
 |---|---|---|
+| 0.6 | 2026-11-22 | 环境恢复：从 DSH 删除 Tidelog 工作区后，对根目录执行 `icacls /reset` 清掉 DSH 的 capability ACE 与 `Everyone` deny，再执行 `setintegritylevel Medium`，继承子项随之恢复；SQLite 从 `winsqlite3` 切回 `rusqlite bundled`，`check:rs` 8 测试、`check:web` 6 测试通过。 |
+| 0.5 | 2026-11-22 | 实现 M1 前半：迁移 0001 + meta/entries 等表；逻辑日与周起点；`get_logical_date` / `get_entry` / `save_entry`；今天页自动保存。SQLite 改用 Windows 自带 `winsqlite3`：本机 VS18 C 工具链在 agent 进程树里无法启动 `c1.dll`，`bundled` 编不过。 |
 | 0.4 | 2026-11-21 | 对齐 PRD v0.4：界面方向改为 D「Lumen」（macOS 式圆角窗口、228px 侧栏、卡片、蓝色强调）；视觉基线与测试按 D 更新（§1.1、§5.1、§5.4、§10）。 |
 | 0.3 | 2026-11-21 | 对齐 PRD v0.3：界面方向定为 A「纸」，新增明暗主题（§1.1、§4.5、§5.4）；`Settings` 增加 `theme`，骨架轮用 `localStorage` 暂存、M1 迁到 `meta`；测试与实施顺序补主题项（§10、§11）。 |
 | 0.2 | 2026-11-21 | 对齐 PRD v0.2：密钥改存 Windows 凭据管理器（§1.2）；任务提取改为纯手动触发（§6.1）；手动条目允许脱离正文，不变量按 `source` 区分（§3.2、§3.3）；新增 `create_manual_task`、`set_ai_key`、`get_ai_key_status`；原文挂线入口定在周复盘（§4.3）；Android 与同步移出本期（§11、§5.1）；S-1、S-4 拍板（§12）。 |

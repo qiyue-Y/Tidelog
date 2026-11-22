@@ -5,7 +5,7 @@
 
 ## 当前阶段
 
-第 1 轮已通过（2026-11-22）：Tauri 窗口、`ping=pong`、主题/休息/心情都已确认；三条门禁全绿。数据尚未落盘。下一步是第 2 轮：逻辑日 + entries 读写。
+第 2 轮 2a 完成（2026-11-22）：SQLite（`rusqlite bundled`）+ 迁移 0001、逻辑日、`get_logical_date` / `get_entry` / `save_entry`、今天页自动保存。真实窗口已用 CDP 写入正文和心情，刷新后从 SQLite 恢复；`check:rs` 8 个测试、`check:web` 6 个测试全绿。2026-11-22 已清掉 DSH 留在工作区的 ACL/Low 标签，SQLite 从 `winsqlite3` 回退到 `bundled`。下一步 2b：单实例、主题偏好迁 `meta`、list/delete entries。
 
 ## 已完成
 
@@ -26,43 +26,45 @@
 - 2026-11-22　截图：`.screenshots/app-light.png`、`app-dark.png`、`app-900.png`。
 - 2026-11-22　真实窗口启动：默认 WebView2 数据目录（`%LOCALAPPDATA%`）在当前执行环境被拒（os error 5）；`WEBVIEW2_USER_DATA_FOLDER` 指向项目内 `.tmp/webview2-run` 后窗口启动，顶栏显示 **pong**。截图 `.screenshots/app-tauri.png`。
 - 2026-11-22　用户确认第 1 轮结果正确（窗口、顶栏 pong、主题/休息/心情）；第 1 轮收尾。
+- 2026-11-22　2a 数据层：`rusqlite` + `chrono`；迁移 `0001_init.sql` 建 meta / threads / entries / tasks / 提及 / summaries / conflict_copies；schemaVersion 存 meta。
+- 2026-11-22　2a 逻辑日：`domain/logical_date.rs` 纯函数（04:00 边界、周一起点）+ 4 个边界测试；`get_logical_date` 返回 `{date, weekStart}`。
+- 2026-11-22　2a 命令与前端：`get_entry` / `save_entry`；`src/api/entries.ts` 类型化封装；今天页读写正文/心情/计划/休息，正文失焦 800ms 自动保存，保存状态显示「保存中/已保存」。
+- 2026-11-22　2a 真实窗口：CDP 在 WebView2 里输入正文、点「一般」，SQLite 落行（mood=3, seq=2, version/base_version 链接）；`Page.reload()` 后正文和心情从库恢复。测试库 `.tmp/data-2a`，截图 `.screenshots/app-round2.png`。
+- 2026-11-22　SQLite 暂改 Windows 自带 `winsqlite3`（3.50.4）：本机 VS18 的 `vcvars64.bat` 坏了，`bundled` 的 cc 编译在 agent 进程树里起不了 `c1.dll`；`package.json` 的 `check:rs` / `smoke` 曾设置 `SQLITE3_LIB_DIR` / `SQLITE3_INCLUDE_DIR` 指向 `src-tauri/vendor/sqlite3`。（已回退，见下条。）
+- 2026-11-22　环境恢复：用户从 DSH 删掉 Tidelog 工作区；对根目录执行 `icacls /reset` 清掉 DSH 的 capability ACE 与 `Everyone` deny，再执行 `icacls /setintegritylevel "(CI)(OI)Medium"`；Windows 把变化传给继承子项，抽查 `.git`、`node_modules`、`target`、build-script 均为 Medium。`cargo clean` 删旧 target（5.1 GiB）；`rusqlite` 切回 `bundled`，移除 `SQLITE3_*`。`check:rs` 8 个 Rust 测试、`check:web` 6 个前端测试全绿。
 
-## 下一步（第 2 轮：逻辑日 + entries 读写）
+## 下一步（第 2 轮 2b：M1 收尾）
 
-范围（M1 前半，只做今天页能真实保存）：
+1. 单实例：加 `tauri-plugin-single-instance`（S-4 已定），后启动的进程唤醒前一个。
+2. 主题偏好从 `localStorage['tidelog-theme']` 迁到 `meta.theme`，走 `get_settings` / `set_settings`；首次启动把已有 localStorage 值搬过去。
+3. `list_entries(from,to)` 与 `delete_entry(date)`：周视图要用，删除走软删除 `deleted_at`。
+4. 测试：设置读写、软删除、单实例（可人工）；`check:rs` / `check:web` 保持绿。
+5. M1 收尾判据：连续记三天，关掉重开都在；03:59/04:00 边界不串日。
 
-1. `rusqlite`（bundled）+ `src-tauri/migrations/0001_init.sql`：`meta` + `entries`；迁移版本存 `meta`。
-2. `domain/` 逻辑日：04:00 边界、周起点周一，纯函数 + `cargo test`。
-3. 命令：`get_entry(date)` / `save_entry(entry)`；`src/api/entries.ts` 类型化封装。
-4. 今天页接库：正文/心情/计划/休息读写；正文失焦 800ms 自动保存；启动按逻辑日加载。
-5. 主题偏好从 `localStorage` 迁到 `meta.theme`（`get_settings` / `set_settings`）。
-6. 测试：逻辑日边界、entries 读写；门禁 + 人工 smoke（关掉重开内容还在）。
-
-不做：任务提取、周复盘、AI、导出。单实例（`tauri-plugin-single-instance`）可以放到 2b，避免这一轮再超 diff。
-
-要新增 `rusqlite` 和 `chrono`（SPEC 已选型）；按约定，等你点头再动 `Cargo.toml`。第 2 轮目标 ≤500 行（SQL 与测试算在内），超了拆 2a/2b。
+之后是 M2：任务条目（手动新增、子串校验、stale）。任务提取/AI、周复盘、导出仍不做。
 
 当前环境重启用（Git Bash）：
 ```
-WEBVIEW2_USER_DATA_FOLDER="$PWD/.tmp/webview2-run" npm run smoke
+WEBVIEW2_USER_DATA_FOLDER="$PWD/.tmp/webview2-run" TIDELOG_DATA_DIR="$PWD/.tmp/data" npm run smoke
 ```
-正常桌面终端可以先直接 `npm run smoke`；默认 AppData 数据目录被拒时再加这个变量。
+正常桌面终端可以先直接 `npm run smoke`；默认 AppData 数据目录被拒时再加 `WEBVIEW2_USER_DATA_FOLDER`。测试库用 `TIDELOG_DATA_DIR`，不要指向真实数据。Rust 侧现在用 `bundled`，当前 agent shell 不会自动加载 VS18；跑 `smoke` / `check:rs` 前先按 `AGENTS.md`「工具与环境」手动设 MSVC `PATH/INCLUDE/LIB`，或从 x64 Native Tools 命令提示符运行。
 
 ## 已知缺口（按会痛的程度排）
 
 | 缺口 | 说明 |
 |---|---|
 | WebView2 数据目录 | 当前执行环境默认 `%LOCALAPPDATA%` 路径被拒（os error 5）；启动时设 `WEBVIEW2_USER_DATA_FOLDER` 到项目内 `.tmp/webview2-run` |
+| VS 开发者环境 | 本机 VS18 BuildTools 的 `vcvars64.bat` 仍有报错；当前 agent shell 不自动加载 VS 环境。跑 `cargo` / `check:rs` / `smoke` 前需手动设 MSVC `PATH/INCLUDE/LIB`（MSVC `14.51.36231` + Windows SDK `10.0.26100.0`），或从 x64 Native Tools 命令提示符运行。`bundled` 已在该环境编过，8 个 Rust 测试通过 |
+| 单实例未接 | S-4 已定，2b 加 `tauri-plugin-single-instance` |
 | D 的红黄绿标题栏未做 | 第 1 轮保留 Tauri 原生标题栏 + 应用内顶栏；自绘标题栏需要额外窗口权限，后续再评估 |
-| 数据尚未落盘 | 第 1 轮只有外壳；正文、心情、计划、任务刷新即丢，第 2 轮接 SQLite |
-| 逻辑日未接 | 当前日期用系统日历日；04:00 边界的逻辑日随第 2 轮 M1 做 |
+| 主题偏好暂存位置 | 现在存 `localStorage['tidelog-theme']`；2b 迁到 `meta.theme`，走 `get_settings` / `set_settings` |
 | 本周/线/设置未做 | 三个导航项暂时禁用；周复盘与线/设置按后续轮次 |
-| AI 提取未接 | 「提取任务」按钮禁用；第 2 轮做条目，AI 在第 4 轮 |
+| 任务条目未接 | `tasks` 表已建，命令与 UI 未做；M2 先做手动任务与子串校验，AI 提取 M4 |
 | 字体未本地打包 | `index.html` 引 Google Fonts；离线回退系统字体，后续可打包 Urbanist / DM Mono |
-| 无 mock IPC 测试 | 第 1 轮只验证「起得来」；`mockIPC` 测试随第 2 轮的 entries 命令一起建 |
+| mock 测试范围 | 前端用 `vi.mock` 测 `src/api/entries.ts` 的命令名与 camelCase 参数；完整 Tauri `mockIPC` 未加；真实 IPC 已用 WebView2 CDP 端到端验 |
 | 打包未验证 | MSI/NSIS 生成、WebView2 依赖检测都还没跑过，排在第 5 轮 |
 | 密钥读写未验证 | `keyring` 在 Windows 凭据管理器里的写入/读取、以及无凭据时的降级路径 |
 | 快照策略未定实现 | 触发时机（启动时判断）、7 份轮转、写失败是否阻塞启动 |
-| 主题偏好暂存位置 | 骨架轮存 `localStorage`；M1 建库后迁到 `meta.theme`，走 `get_settings` / `set_settings` |
-| 第 1 轮 diff 超预算 | 新增源码/配置 1127 行（`App.vue` 770 + `tokens.css` 89 + 其余 268），另文档 +224；不含 lockfile 6424 行与图标。2026-11-22 用户确认结果正确，按接受处理；后续要压可单独做 |
 | pnpm 坏了 | `corepack prepare pnpm@latest --activate` 可修；当前用 npm，不影响 |
+
+行数不作为验收判据（用户 2026-11-22 明确）；优先逻辑正确与教学性。
