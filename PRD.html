@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Tidelog 产品需求文档 v0.1</title>
+<title>Tidelog 产品需求文档 v0.4</title>
 <style>
 :root{
   --paper:#FBFAF8;
@@ -149,7 +149,7 @@ textarea.rest{color:var(--faint);background:#FAFAF8}
 
 <main>
 <header>
-  <div class="kicker">Product Requirements · v0.2</div>
+  <div class="kicker">Product Requirements · v0.4</div>
   <h1>Tidelog</h1>
   <p class="lede">个人日记与复盘应用。日记照常自由地写，复盘只做短的评述；两者并行，互不吞并。每周一次压缩，每一条反复出现的问题沿时间累积成一条线。</p>
   <div class="meta">
@@ -640,6 +640,16 @@ textarea.rest{color:var(--faint);background:#FAFAF8}
   <li>任何 AI 调用失败都不影响本地功能，只降级为手动。</li>
 </ul>
 
+<h3>FR-10 外观与主题 <span class="id">P0</span></h3>
+
+<p><strong>方向。</strong>界面采用方向 D「Lumen」：macOS 式圆角窗口、左侧导航栏、卡片分区，蓝色作为唯一强调色。设计意图是让界面像一个安静的桌面应用，写作区退到窗口中央，与「AI 是镜子不是教练」的前提一致。<span class="tag">决策</span><span class="tag">v0.4</span></p>
+
+<p><strong>明暗切换。</strong>提供浅色与暗色两套主题。入口在应用内顶栏右侧，一个开关即可切换，立即生效；首次打开按系统的明暗偏好选择，之后记住使用者的选择。<span class="tag">决策</span><span class="tag">v0.4</span></p>
+
+<p><strong>约束。</strong>两套主题只换颜色，不换字号、行高、栏宽与布局；窗口、侧栏、卡片保持同一套圆角。暗色是暖深色，不是纯黑，正文在两种主题下都保持高对比，不靠调暗文字来压视觉重量。主题偏好只存本机，不进导出内容。</p>
+
+<p><strong>不做。</strong>自定义配色、主题编辑器、按内容或时段自动换色。</p>
+
 <div class="rule"></div>
 
 <h2 id="rules"><span class="sec-no">06</span>共享规则</h2>
@@ -720,6 +730,20 @@ textarea.rest{color:var(--faint);background:#FAFAF8}
 <table>
   <thead><tr><th style="width:10%">版本</th><th style="width:16%">日期</th><th>变更</th></tr></thead>
   <tbody>
+    <tr>
+      <td>v0.4</td>
+      <td>2026-11-21</td>
+      <td>
+        界面方向由 A「纸」改为 D「Lumen」：macOS 式圆角窗口、左侧栏、卡片分区，蓝色为唯一强调色；明暗主题与「只换配色」的约束不变（FR-10）。
+      </td>
+    </tr>
+    <tr>
+      <td>v0.3</td>
+      <td>2026-11-21</td>
+      <td>
+        界面方向定为 A「纸」；新增明暗主题切换，只换配色不改布局（FR-10）。
+      </td>
+    </tr>
     <tr>
       <td>v0.2</td>
       <td>2026-11-21</td>

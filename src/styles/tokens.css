@@ -1,0 +1,90 @@
+:root {
+  color-scheme: light;
+  --bg: #dfdedb;
+  --surface: #d3d2ce;
+  --ink: #26251e;
+  --muted: #5a5850;
+  --accent: #2456d6;
+  --accent-ink: #ffffff;
+  --window: #f2f1ec;
+  --chrome: #e8e6df;
+  --content: #f7f6f1;
+  --card: #fffdf8;
+  --line: rgba(38, 37, 30, 0.12);
+  --line-soft: rgba(38, 37, 30, 0.07);
+  --sidebar: rgba(232, 230, 223, 0.72);
+  --accent-soft: color-mix(in srgb, var(--accent) 10%, transparent);
+  --accent-softer: color-mix(in srgb, var(--accent) 6%, transparent);
+  --shadow-card: 0 1px 2px rgba(38, 37, 30, 0.05);
+  --font-display: "Urbanist", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif;
+  --font-text: "Urbanist", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif;
+  --font-mono: "DM Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  --r-lg: 16px;
+  --r-md: 12px;
+  --r-sm: 9px;
+  --r-btn: 10px;
+  --side-width: 228px;
+  --page-max: 980px;
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #1a1915;
+  --surface: #26251e;
+  --ink: #dfdedb;
+  --muted: #9e9d99;
+  --accent: #7ea2ff;
+  --accent-ink: #10162a;
+  --window: #23221c;
+  --chrome: #2b2a23;
+  --content: #1e1d18;
+  --card: #292822;
+  --line: rgba(223, 222, 219, 0.12);
+  --line-soft: rgba(223, 222, 219, 0.06);
+  --sidebar: rgba(43, 42, 35, 0.74);
+  --accent-soft: color-mix(in srgb, var(--accent) 16%, transparent);
+  --accent-softer: color-mix(in srgb, var(--accent) 8%, transparent);
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.2);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+}
+
+html,
+body {
+  margin: 0;
+}
+
+body {
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-text);
+  font-size: 15px;
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+  transition: background-color 0.18s ease, color 0.18s ease;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+::selection {
+  background: var(--accent-soft);
+  color: var(--ink);
+}

@@ -1,0 +1,447 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tidelog · 方向 E「Broadsheet」</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Host+Grotesk:wght@400..700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{
+  color-scheme:light;
+  --bg:#e2e2e2; --surface:#d6d6d6; --ink:#7d0c14; --muted:#7a4a4e;
+  --accent:#7d0c14; --accent-ink:#e2e2e2;
+  --line:rgba(125,12,20,.26); --line-soft:rgba(125,12,20,.13); --line-strong:#7d0c14;
+  --font-display:"Host Grotesk","PingFang SC","Microsoft YaHei UI",system-ui,sans-serif;
+  --font-text:"Host Grotesk","PingFang SC","Microsoft YaHei UI",system-ui,sans-serif;
+  --font-mono:"JetBrains Mono",ui-monospace,"SFMono-Regular",Menlo,Consolas,monospace;
+  --r-sm:4px; --r-md:6px; --r-lg:8px;
+  --ease:cubic-bezier(.2,.8,.2,1);
+}
+html[data-theme="dark"]{
+  color-scheme:dark;
+  --bg:#7d0c14; --surface:#862323; --ink:#e2e2e2; --muted:#d0b3af;
+  --accent:#e2e2e2; --accent-ink:#7d0c14;
+  --line:rgba(226,226,226,.26); --line-soft:rgba(226,226,226,.13); --line-strong:#e2e2e2;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{
+  background:var(--bg); color:var(--ink);
+  font-family:var(--font-text); font-size:15px; line-height:1.6;
+  -webkit-font-smoothing:antialiased;
+  transition:background-color .18s ease, color .18s ease;
+}
+::selection{background:var(--ink); color:var(--bg)}
+button{font:inherit; color:inherit}
+a{color:inherit}
+:focus-visible{outline:2px solid var(--accent); outline-offset:3px}
+.page{width:min(1240px,100%); margin:0 auto; padding:26px 32px 46px}
+
+/* masthead */
+.masthead{
+  display:flex; align-items:center; gap:30px;
+  padding-bottom:12px; border-bottom:3px solid var(--line-strong);
+}
+.brand{display:flex; align-items:baseline; gap:10px; white-space:nowrap}
+.brand b{font-size:20px; font-weight:600; letter-spacing:-.02em}
+.brand span{font-size:10.5px; color:var(--muted); letter-spacing:.04em}
+.masthead nav{display:flex; align-items:center; gap:18px; font-size:13px; color:var(--muted)}
+.masthead nav a{
+  text-decoration:none; padding:4px 0; position:relative;
+  transition:color .14s var(--ease);
+}
+.masthead nav a::after{
+  content:""; position:absolute; left:0; right:0; bottom:0; height:1px;
+  background:var(--ink); transform:scaleX(0); transform-origin:left;
+  transition:transform .18s var(--ease);
+}
+.masthead nav a:hover{color:var(--ink)}
+.masthead nav a:hover::after{transform:scaleX(1)}
+.masthead nav a[aria-current="page"]{color:var(--ink); font-weight:600}
+.masthead nav a[aria-current="page"]::after{transform:scaleX(1); height:2px}
+.controls{margin-left:auto; display:flex; align-items:center; gap:18px}
+
+.switch{display:inline-flex; align-items:center; gap:7px; cursor:pointer; user-select:none; font-size:11.5px; color:var(--muted); white-space:nowrap}
+.switch .track{
+  width:34px; height:18px; border:1px solid var(--line); border-radius:var(--r-sm);
+  background:var(--surface); position:relative; flex:none;
+  transition:background-color .18s var(--ease), border-color .18s var(--ease);
+}
+.switch .track::after{
+  content:""; position:absolute; top:2px; left:2px; width:12px; height:12px;
+  border-radius:2px; background:var(--muted);
+  transition:transform .18s var(--ease), background-color .18s var(--ease);
+}
+.switch[aria-checked="true"]{color:var(--ink)}
+.switch[aria-checked="true"] .track{background:var(--accent); border-color:var(--accent)}
+.switch[aria-checked="true"] .track::after{transform:translateX(16px); background:var(--accent-ink)}
+
+/* hero */
+.hero{
+  display:grid; grid-template-columns:repeat(12,1fr); gap:24px;
+  padding:26px 0 22px; border-bottom:1px solid var(--line);
+  align-items:end;
+}
+.kicker{font-family:var(--font-mono); font-size:10.5px; color:var(--muted); letter-spacing:.02em; margin-bottom:8px}
+.date-block{grid-column:1 / span 8; min-width:0}
+.date-block h1{
+  margin:0; font-family:var(--font-display); font-weight:600;
+  font-size:clamp(72px,9.2vw,124px); line-height:.86; letter-spacing:-.055em;
+  font-variant-numeric:tabular-nums; white-space:nowrap;
+}
+.date-sub{display:flex; align-items:baseline; gap:12px; margin-top:12px; font-size:14px; color:var(--muted)}
+.date-sub b{font-weight:500; color:var(--ink)}
+.folio{
+  grid-column:9 / span 4; justify-self:end; text-align:right;
+  display:flex; flex-direction:column; align-items:flex-end; gap:2px;
+  font-family:var(--font-mono); color:var(--muted); font-size:10.5px;
+}
+.folio strong{font-family:var(--font-display); font-weight:500; font-size:34px; color:var(--ink); letter-spacing:-.04em; line-height:1}
+
+/* today */
+.today{
+  display:grid; grid-template-columns:repeat(12,1fr); gap:0;
+  border-bottom:1px solid var(--line); padding:24px 0 26px;
+}
+.entry{grid-column:1 / span 8; padding-right:34px}
+.side{grid-column:9 / span 4; border-left:1px solid var(--line); padding-left:26px; min-width:0}
+.label{font-family:var(--font-mono); font-size:10px; color:var(--muted); letter-spacing:.04em; margin-bottom:8px}
+.entry .body{
+  min-height:112px; outline:none; max-width:54ch;
+  font-size:19px; line-height:1.95; letter-spacing:-.005em;
+  transition:opacity .18s ease;
+}
+.entry .body mark{background:rgba(125,12,20,.14); color:inherit; padding:0 2px}
+html[data-theme="dark"] .entry .body mark{background:rgba(226,226,226,.16)}
+.entry-foot{display:flex; align-items:center; gap:14px; margin-top:16px}
+.btn{
+  height:38px; padding:0 15px; border:1px solid var(--accent); border-radius:var(--r-sm);
+  background:var(--accent); color:var(--accent-ink);
+  font-size:12.5px; font-weight:600; cursor:pointer;
+  display:inline-flex; align-items:center; gap:7px;
+  transition:transform .14s var(--ease), background-color .14s var(--ease), color .14s var(--ease);
+}
+.btn svg{width:14px; height:14px; stroke:currentColor; fill:none; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round}
+.btn:hover{transform:translateY(-1px); background:transparent; color:var(--ink)}
+.btn:active{transform:translateY(1px) scale(.99)}
+.foot-note{font-size:10.5px; color:var(--muted)}
+
+.side-block + .side-block{margin-top:22px; padding-top:16px; border-top:1px solid var(--line-soft)}
+.mood{display:flex; flex-wrap:wrap; gap:4px 14px}
+.mood button{
+  border:0; background:none; padding:2px 0 3px; cursor:pointer;
+  font-size:13px; color:var(--muted); position:relative;
+  transition:color .14s var(--ease);
+}
+.mood button::after{content:""; position:absolute; left:0; right:0; bottom:0; height:2px; background:var(--ink); transform:scaleX(0); transition:transform .16s var(--ease)}
+.mood button:hover{color:var(--ink)}
+.mood button[aria-checked="true"]{color:var(--ink); font-weight:600}
+.mood button[aria-checked="true"]::after{transform:scaleX(1)}
+.plan{outline:none; font-size:14.5px; line-height:1.75; color:var(--muted); min-height:40px}
+.plan:focus{color:var(--ink)}
+
+/* tasks */
+.tasks{padding:22px 0 24px; border-bottom:1px solid var(--line)}
+.tasks-head{display:flex; align-items:baseline; gap:10px; margin-bottom:6px}
+.tasks-head .label{margin-bottom:0}
+.tasks-head .n{font-family:var(--font-mono); font-size:10px; color:var(--muted); margin-left:auto}
+.task{
+  display:flex; align-items:baseline; gap:14px;
+  padding:10px 8px 10px 10px; border-top:1px solid var(--line-soft);
+  border-left:2px solid transparent; cursor:pointer;
+  transition:background-color .14s var(--ease), border-color .14s var(--ease);
+}
+.task:hover{background:var(--surface)}
+.task[aria-selected="true"]{background:var(--surface); border-left-color:var(--ink)}
+.task .txt{font-size:15px; line-height:1.6}
+.task[aria-selected="true"] .txt{font-weight:600}
+.task .tag{margin-left:auto; font-family:var(--font-mono); font-size:9.5px; color:var(--muted); white-space:nowrap}
+.hint{font-family:var(--font-mono); font-size:10px; color:var(--muted); margin-top:8px}
+
+/* week */
+.week{padding-top:26px}
+.week-head{display:flex; align-items:flex-end; gap:16px; padding-bottom:12px; border-bottom:3px solid var(--line-strong)}
+.week-head h2{margin:0; font-family:var(--font-display); font-size:38px; font-weight:600; letter-spacing:-.045em; line-height:1}
+.week-head p{margin:0 0 3px; font-family:var(--font-mono); font-size:10.5px; color:var(--muted)}
+.week-head .mark{margin-left:auto; font-family:var(--font-mono); font-size:10px; color:var(--muted); border:1px solid var(--line); padding:3px 7px}
+.week-grid{
+  display:grid; grid-template-columns:repeat(12,1fr);
+  padding-top:18px;
+}
+.wcol{min-width:0; padding-right:28px}
+.wcol + .wcol{border-left:1px solid var(--line); padding-left:26px}
+.wcol.a{grid-column:1 / span 5}
+.wcol.b{grid-column:6 / span 3}
+.wcol.c{grid-column:9 / span 4}
+.wblock + .wblock{margin-top:20px; padding-top:14px; border-top:1px solid var(--line-soft)}
+.wlabel{font-family:var(--font-mono); font-size:10px; color:var(--muted); letter-spacing:.04em; margin-bottom:8px}
+.wlist{margin:0; padding:0; list-style:none}
+.wlist li{font-size:15px; line-height:1.75; padding:4px 0 4px 14px; position:relative}
+.wlist li::before{content:""; position:absolute; left:0; top:13px; width:5px; height:5px; background:var(--ink)}
+.lines{display:flex; flex-direction:column}
+.lrow{display:flex; align-items:baseline; gap:8px; padding:7px 0; border-bottom:1px solid var(--line-soft); font-size:13px}
+.lrow:last-child{border-bottom:0}
+.lrow .kind{font-family:var(--font-mono); font-size:9px; color:var(--muted)}
+.lrow .meta{margin-left:auto; font-family:var(--font-mono); font-size:9.5px; color:var(--muted); white-space:nowrap}
+.word{margin-top:2px; display:flex; align-items:baseline; gap:8px}
+.word b{font-family:var(--font-display); font-size:34px; font-weight:600; letter-spacing:-.04em; line-height:1}
+.word .n{font-family:var(--font-mono); font-size:10px; color:var(--muted)}
+.dates{margin:6px 0 0; font-family:var(--font-mono); font-size:9.5px; color:var(--muted); line-height:1.8}
+details{border-top:1px solid var(--line-soft); padding-top:8px; margin-top:4px}
+details summary{
+  list-style:none; cursor:pointer; font-family:var(--font-mono);
+  font-size:10px; color:var(--muted); display:flex; align-items:center; gap:6px;
+}
+details summary::-webkit-details-marker{display:none}
+details summary::before{content:"+"; font-size:12px; line-height:1}
+details[open] summary::before{content:"−"}
+details p{margin:9px 0 0; font-size:13px; line-height:1.7; color:var(--muted)}
+details p b{display:block; font-family:var(--font-mono); font-size:9.5px; font-weight:400; color:var(--muted); margin-bottom:2px}
+
+/* footer */
+.foot{
+  display:flex; align-items:baseline; gap:16px;
+  margin-top:28px; padding-top:10px; border-top:1px solid var(--line);
+  font-family:var(--font-mono); font-size:9.5px; color:var(--muted);
+}
+.foot span:last-child{margin-left:auto}
+
+@media (max-width:980px){
+  .page{padding:22px 24px 38px}
+  .masthead{flex-wrap:wrap; gap:14px 24px}
+  .controls{margin-left:0; width:100%; justify-content:flex-start}
+  .hero{grid-template-columns:repeat(8,1fr)}
+  .date-block{grid-column:1 / span 6}
+  .folio{grid-column:7 / span 2}
+  .today{display:block}
+  .entry{padding-right:0; padding-bottom:20px}
+  .side{border-left:0; border-top:1px solid var(--line); padding-left:0; padding-top:16px; display:grid; grid-template-columns:1fr 1fr; gap:0 24px}
+  .side-block + .side-block{margin-top:0; padding-top:0; border-top:0}
+  .week-grid{grid-template-columns:repeat(6,1fr)}
+  .wcol.a{grid-column:1 / span 6}
+  .wcol.b{grid-column:1 / span 3; border-left:0; padding-left:0; border-top:1px solid var(--line); padding-top:16px}
+  .wcol.c{grid-column:4 / span 3; border-top:1px solid var(--line); padding-top:16px}
+}
+@media (max-width:620px){
+  .page{padding:16px 16px 30px}
+  .brand span{display:none}
+  .masthead nav{gap:14px; width:100%; order:3}
+  .controls{order:2}
+  .hero{display:block; padding:20px 0 18px}
+  .date-block h1{font-size:76px; white-space:normal; line-height:.9}
+  .folio{margin-top:14px; flex-direction:row; align-items:baseline; gap:8px}
+  .folio strong{font-size:22px}
+  .today{padding:18px 0 20px}
+  .entry .body{font-size:17.5px; min-height:96px}
+  .side{display:block}
+  .side-block + .side-block{margin-top:16px; padding-top:12px; border-top:1px solid var(--line-soft)}
+  .task{flex-wrap:wrap; gap:6px 12px}
+  .task .tag{margin-left:0}
+  .week-head{flex-wrap:wrap; gap:8px 14px}
+  .week-head h2{font-size:30px}
+  .week-head .mark{margin-left:0}
+  .week-grid{display:block}
+  .wcol.a,.wcol.b,.wcol.c{grid-column:auto; border-left:0; padding-left:0; padding-right:0; border-top:1px solid var(--line); padding-top:16px; margin-top:16px}
+  .wcol.a{border-top:0; margin-top:0; padding-top:0}
+  .foot{flex-wrap:wrap}
+  .foot span:last-child{margin-left:0}
+}
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{transition-duration:0ms !important; animation-duration:0ms !important}
+}
+</style>
+<script>
+try{
+  var saved=localStorage.getItem('tidelog-theme-e');
+  if(!saved) saved=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';
+  document.documentElement.dataset.theme=saved;
+}catch(e){}
+</script>
+</head>
+<body>
+<div class="page">
+  <header class="masthead">
+    <div class="brand"><b>Tidelog</b><span>日记与周复盘</span></div>
+    <nav aria-label="主导航">
+      <a href="#today" aria-current="page">今天</a>
+      <a href="#week">本周</a>
+      <a href="#lines">线</a>
+      <a href="#settings">设置</a>
+    </nav>
+    <div class="controls">
+      <span class="switch" id="rest" role="switch" aria-checked="false" tabindex="0" title="切换休息日">
+        <span class="track"></span><span id="restTxt">今天休息</span>
+      </span>
+      <span class="switch" id="theme" role="switch" aria-checked="false" tabindex="0" title="切换到暗色">
+        <span class="track"></span><span>暗色</span>
+      </span>
+    </div>
+  </header>
+
+  <section class="hero" id="today">
+    <div class="date-block">
+      <div class="kicker">第 45 周 · 11/02 – 11/08 · 本周尚未结束</div>
+      <h1>11.04</h1>
+      <div class="date-sub"><b>周三</b><span>2026 年 11 月</span></div>
+    </div>
+    <div class="folio">
+      <span>NO. 01</span>
+      <strong>04</strong>
+      <span>今日</span>
+    </div>
+  </section>
+
+  <section class="today">
+    <div class="entry">
+      <div class="label">今天</div>
+      <div class="body" contenteditable="true" spellcheck="false">今天改完了第三章的文献综述。把实验脚本跑通了。下午有点拖，刷了两小时手机。</div>
+      <div class="entry-foot">
+        <button class="btn" id="extract">
+          <svg viewBox="0 0 24 24"><path d="M12 3l1.6 5.4L19 10l-5.4 1.6L12 17l-1.6-5.4L5 10l5.4-1.6z"/><path d="M19 16l.7 2.3L22 19l-2.3.7L19 22l-.7-2.3L16 19l2.3-.7z"/></svg>
+          提取任务
+        </button>
+        <span class="foot-note">只在点按钮时调用 AI</span>
+      </div>
+    </div>
+
+    <aside class="side">
+      <div class="side-block">
+        <div class="label">心情</div>
+        <div class="mood" role="radiogroup" aria-label="今天的心情">
+          <button role="radio" aria-checked="false">很低</button>
+          <button role="radio" aria-checked="false">偏低</button>
+          <button role="radio" aria-checked="false">一般</button>
+          <button role="radio" aria-checked="true">不错</button>
+          <button role="radio" aria-checked="false">很好</button>
+        </div>
+      </div>
+      <div class="side-block">
+        <div class="label">计划</div>
+        <div class="plan" contenteditable="true" spellcheck="false">明天想把实验数据整理一下</div>
+      </div>
+    </aside>
+  </section>
+
+  <section class="tasks" id="lines">
+    <div class="tasks-head">
+      <span class="label">任务条目</span><span class="n">2 条</span>
+    </div>
+    <div class="task" role="button" tabindex="0" aria-selected="false">
+      <span class="txt">改完第三章的文献综述</span><span class="tag">毕设</span>
+    </div>
+    <div class="task" role="button" tabindex="0" aria-selected="false">
+      <span class="txt">把实验脚本跑通了</span><span class="tag">未归类</span>
+    </div>
+    <div class="hint">先点一条任务，再点一条线</div>
+  </section>
+
+  <section class="week" id="week">
+    <div class="week-head">
+      <h2>第 45 周</h2>
+      <p>11/02 – 11/08 · 本周尚未结束</p>
+      <span class="mark">周复盘</span>
+    </div>
+
+    <div class="week-grid">
+      <div class="wcol a">
+        <div class="wblock">
+          <div class="wlabel">① 本周做了什么</div>
+          <ul class="wlist">
+            <li>推进了毕设第三章，文献综述改完，实验脚本跑通。</li>
+            <li>和导师过了一次开题结构，方向暂时没有改动。</li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="wcol b">
+        <div class="wblock">
+          <div class="wlabel">② 本周动过的线</div>
+          <div class="lines">
+            <div class="lrow"><span>毕设</span><span class="kind">事件</span><span class="meta">3 次 · 11/06</span></div>
+            <div class="lrow"><span>拖延</span><span class="kind">问题</span><span class="meta">5 次 · 11/07</span></div>
+            <div class="lrow"><span>访谈</span><span class="kind">事件</span><span class="meta">1 次 · 11/05</span></div>
+          </div>
+        </div>
+        <div class="wblock">
+          <div class="wlabel">③ 反复出现的词</div>
+          <div class="word"><b>拖延</b><span class="n">5 次</span></div>
+          <p class="dates">11/02、11/03、11/04、11/06、11/07</p>
+        </div>
+      </div>
+
+      <div class="wcol c">
+        <div class="wblock">
+          <div class="wlabel">④ 原文</div>
+          <details open>
+            <summary>展开到每天</summary>
+            <p><b>11/06 周四</b>和导师过了一遍开题结构，方向没动。</p>
+            <p><b>11/05 周三</b>整理了上周的访谈录音。</p>
+          </details>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <footer class="foot" id="settings">
+    <span>方向 E · Broadsheet — 瑞士报刊</span>
+    <span>只换配色，不改字号、行高与栏宽</span>
+  </footer>
+</div>
+
+<script>
+(function(){
+  var root=document.documentElement;
+  var theme=document.getElementById('theme');
+  var rest=document.getElementById('rest');
+  var restTxt=document.getElementById('restTxt');
+
+  function applyTheme(t){
+    root.dataset.theme=t;
+    theme.setAttribute('aria-checked',String(t==='dark'));
+    theme.title=t==='dark'?'切换到浅色':'切换到暗色';
+  }
+  applyTheme(root.dataset.theme||'light');
+  function toggleTheme(){
+    var next=root.dataset.theme==='dark'?'light':'dark';
+    applyTheme(next);
+    try{localStorage.setItem('tidelog-theme-e',next)}catch(e){}
+  }
+  theme.addEventListener('click',toggleTheme);
+  theme.addEventListener('keydown',function(e){
+    if(e.key===' '||e.key==='Enter'){e.preventDefault();toggleTheme();}
+  });
+
+  rest.addEventListener('click',function(){
+    var on=rest.getAttribute('aria-checked')==='true';
+    rest.setAttribute('aria-checked',String(!on));
+    restTxt.textContent=!on?'休息日':'今天休息';
+    document.querySelector('.entry .body').style.opacity=!on?'.5':'1';
+  });
+  rest.addEventListener('keydown',function(e){
+    if(e.key===' '||e.key==='Enter'){e.preventDefault();rest.click();}
+  });
+
+  var mood=document.querySelector('.mood');
+  mood.addEventListener('click',function(e){
+    var b=e.target.closest('button'); if(!b) return;
+    [].forEach.call(mood.querySelectorAll('button'),function(n){n.setAttribute('aria-checked','false')});
+    b.setAttribute('aria-checked','true');
+  });
+
+  [].forEach.call(document.querySelectorAll('.task'),function(t){
+    function pick(){
+      var on=t.getAttribute('aria-selected')==='true';
+      [].forEach.call(document.querySelectorAll('.task'),function(x){x.setAttribute('aria-selected','false')});
+      t.setAttribute('aria-selected',String(!on));
+    }
+    t.addEventListener('click',pick);
+    t.addEventListener('keydown',function(e){
+      if(e.key===' '||e.key==='Enter'){e.preventDefault();pick();}
+    });
+  });
+})();
+</script>
+</body>
+</html>
