@@ -2,7 +2,13 @@
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { getEntry, getLogicalDate, saveEntry } from "./api/entries";
 import { ping } from "./api/ping";
-import { resolveTheme, THEME_KEY, type Theme } from "./lib/theme";
+import { getSettings, setSettings } from "./api/settings";
+import {
+  resolveInitialTheme,
+  resolveTheme,
+  THEME_KEY,
+  type Theme,
+} from "./lib/theme";
 
 type PingState = "checking" | "ok" | "error";
 type LoadState = "loading" | "ready" | "error";
@@ -34,10 +40,20 @@ const saveError = ref("");
 const pingState = ref<PingState>("checking");
 const pingText = ref("连接中");
 const pingTitle = ref("正在检查 Rust 通道");
+const themeError = ref("");
 
 let saveTimer: number | null = null;
 let saveInFlight = false;
 let saveQueued = false;
+let themeTouched = false;
+
+const themeTitle = computed(() =>
+  themeError.value
+    ? `主题设置异常：${themeError.value}`
+    : theme.value === "dark"
+      ? "切换到浅色"
+      : "切换到暗色",
+);
 
 const saveLabel = computed(() => {
   if (loadState.value === "loading") return "读取中…";
@@ -63,14 +79,54 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-function setTheme(next: Theme, persist = true) {
+function applyTheme(next: Theme) {
   theme.value = next;
   document.documentElement.dataset.theme = next;
-  if (persist) localStorage.setItem(THEME_KEY, next);
+}
+
+async function persistTheme(next: Theme): Promise<boolean> {
+  try {
+    await setSettings({ theme: next });
+    localStorage.removeItem(THEME_KEY);
+    themeError.value = "";
+    return true;
+  } catch (error) {
+    themeError.value = errorMessage(error);
+    return false;
+  }
 }
 
 function toggleTheme() {
-  setTheme(theme.value === "dark" ? "light" : "dark");
+  themeTouched = true;
+  const next = theme.value === "dark" ? "light" : "dark";
+  applyTheme(next);
+  void persistTheme(next);
+}
+
+async function loadThemeSettings() {
+  try {
+    const settings = await getSettings();
+    if (themeTouched) {
+      await persistTheme(theme.value);
+      return;
+    }
+    if (settings.theme === "light" || settings.theme === "dark") {
+      applyTheme(settings.theme);
+      localStorage.removeItem(THEME_KEY);
+      themeError.value = "";
+      return;
+    }
+
+    const next = resolveInitialTheme(
+      settings.theme,
+      localStorage.getItem(THEME_KEY),
+      window.matchMedia("(prefers-color-scheme: dark)").matches,
+    );
+    applyTheme(next);
+    await persistTheme(next);
+  } catch (error) {
+    themeError.value = errorMessage(error);
+  }
 }
 
 async function loadToday() {
@@ -196,6 +252,7 @@ function beforeUnload() {
 onMounted(() => {
   document.documentElement.dataset.theme = theme.value;
   window.addEventListener("beforeunload", beforeUnload);
+  void loadThemeSettings();
   void checkPing();
   void loadToday();
 });
@@ -244,7 +301,7 @@ onBeforeUnmount(() => {
           role="switch"
           type="button"
           :aria-checked="theme === 'dark'"
-          :title="theme === 'dark' ? '切换到浅色' : '切换到暗色'"
+          :title="themeTitle"
           @click="toggleTheme"
         >
           <span class="track"></span><span>暗色</span>

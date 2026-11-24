@@ -8,14 +8,14 @@
 
 个人日记 + 周复盘桌面应用。单用户、无账号、数据只在本机。
 Windows 桌面端（Tauri 2 + Rust + Vue 3 + TypeScript）。**Android 与多端同步已推迟，本期不写。**
-当前阶段：第 2 轮 2a 完成（SQLite `rusqlite bundled` + 迁移、逻辑日、entries 读写、自动保存，真实窗口已验证保存与重载）；2026-11-22 已恢复被 DSH 沙箱污染的工作区环境。下一步 2b：单实例、主题偏好迁 `meta`、补齐 mock 面；任务提取仍在后续轮次。每轮开工第一件事读 `docs/PROGRESS.md`。
+当前阶段：第 2 轮 2b 实现完成（单实例、主题入 `meta.theme`、`list_entries` / `delete_entry` 软删除；`check:rs` 12 个、`check:web` 13 个测试全绿；真实窗口 CDP 验过主题持久化与单实例窗口数）。M1 的连续三天验收还没做。下一步 M2：任务条目（手动新增、子串校验、stale）；任务提取仍在后续轮次。每轮开工第一件事读 `docs/PROGRESS.md`。
 
 ## 文档地图（读哪个）
 
 | 文件 | 是什么 | 什么时候读 |
 |---|---|---|
 | `PRD.html` v0.4 | 产品定义，**唯一事实源**。含明确不做的事 | 任何需求判断有疑问时 |
-| `docs/SPECS/SPEC-001-tidelog-core.md` v0.6 | 技术设计：选型、表结构、命令契约、不变量、AI 规则 | 动手写代码前必读 |
+| `docs/SPECS/SPEC-001-tidelog-core.md` v0.7 | 技术设计：选型、表结构、命令契约、不变量、AI 规则 | 动手写代码前必读 |
 | `docs/research/ai-iteration-workflow.md` | 迭代节奏调研（外部资料） | 调整工作流程时参考 |
 | `docs/PROGRESS.md` | 当前阶段、下一步、已知缺口 | **每轮开工第一件事读它**，收尾时改它 |
 | `ui/README.md` | 方向 D 定稿、明暗主题、token 清单与落地方式 | 改界面前读 |

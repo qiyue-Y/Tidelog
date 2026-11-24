@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { resolveTheme } from "./theme";
+import { resolveInitialTheme, resolveTheme } from "./theme";
 
 describe("resolveTheme", () => {
   it("keeps a saved choice", () => {
@@ -14,5 +14,20 @@ describe("resolveTheme", () => {
 
   it("ignores an unknown saved value", () => {
     expect(resolveTheme("sepia", true)).toBe("dark");
+  });
+});
+
+describe("resolveInitialTheme", () => {
+  it("prefers the value in SQLite", () => {
+    expect(resolveInitialTheme("light", "dark", true)).toBe("light");
+  });
+
+  it("migrates the old localStorage value when the database has none", () => {
+    expect(resolveInitialTheme(null, "dark", false)).toBe("dark");
+  });
+
+  it("falls back to the system preference", () => {
+    expect(resolveInitialTheme(null, null, true)).toBe("dark");
+    expect(resolveInitialTheme(null, "sepia", false)).toBe("light");
   });
 });

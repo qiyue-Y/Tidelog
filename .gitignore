@@ -5,6 +5,7 @@ src-tauri/target/
 src-tauri/gen/
 .tmp/
 .screenshots/
+.qoder-credits/
 logs/
 *.log
 *.local

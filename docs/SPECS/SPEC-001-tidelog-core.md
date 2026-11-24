@@ -3,7 +3,7 @@
 | 项 | 值 |
 |---|---|
 | 状态 | 已确认 |
-| 版本 | 0.6 |
+| 版本 | 0.7 |
 | 日期 | 2026-11-22 |
 | 关联 | `PRD.html` v0.4 |
 | 覆盖范围 | Windows 桌面端 P0 详细到可直接实现；月/年复盘只定契约；Android 与多端同步暂不实现 |
@@ -24,7 +24,7 @@
 | 组件库 | 不用 | 全部界面只有 4 个页面，引入组件库带来的主题改造成本高于自己写 | Naive UI / Element Plus |
 | 界面与主题 | 方向 D「Lumen」+ 明暗两套 token | macOS 式圆角窗口、左侧栏、卡片分区，蓝色为唯一强调色；暗色服务夜间书写，不改变布局 | A「纸」、B「夜」、C「刻」、E「Broadsheet」、F「Acid Forest」（见 `ui/README.md`） |
 | 状态 | Pinia | 与 Vue 3 配套，够用 | 全局单例、无状态管理 |
-| 本地库 | SQLite，`rusqlite` + `bundled` | 编译内置 SQLite，不依赖系统 `winsqlite3.dll`。2026-11-22 已从 DSH 删除 Tidelog 工作区并清掉其 ACL/Low 标签，`cl.exe` 可正常执行 `c1.dll`；`check:rs` 8 个测试通过。本机 VS18 的 `vcvars64.bat` 仍坏，未加载 VS 环境的 shell 需手动设 MSVC `PATH/INCLUDE/LIB` | `winsqlite3`（仅当 C 工具链不可用）、`sqlx`、文件 + JSON |
+| 本地库 | SQLite，`rusqlite` + `bundled` | 编译内置 SQLite，不依赖系统 `winsqlite3.dll`。2026-11-22 已从 DSH 删除 Tidelog 工作区并清掉其 ACL/Low 标签，`cl.exe` 可正常执行 `c1.dll`；`check:rs` 12 个测试通过。本机 VS18 的 `vcvars64.bat` 仍坏，未加载 VS 环境的 shell 需手动设 MSVC `PATH/INCLUDE/LIB` | `winsqlite3`（仅当 C 工具链不可用）、`sqlx`、文件 + JSON |
 | 迁移 | 手写 SQL 文件 + `rusqlite` 执行，版本号存 `meta` | 不引入额外 crate，迁移逻辑十行 | refinery（依赖过大） |
 | 时间 | 本地时间计算用 `chrono`，存库用 UTC ISO8601 | 日期计算天然是本地语义 | 全 UTC（逻辑日会错） |
 | 中文分词 | `jieba-rs`，只取名词类词性 | 「反复出现的词」必须可复现、不依赖网络 | 交给 AI（不可复现、每次结果不同） |
@@ -296,9 +296,11 @@ struct AppError { code: String, message: String }
 | `get_entry` | `date: string` | `EntryWithTasks \| null` | 不存在返回 null，不自动建行 |
 | `save_entry` | `date, body, mood, plan, isRest` | `EntryWithTasks` | 不存在则创建；保存后重新校验任务子串 |
 | `list_entries` | `from, to` | `EntryBrief[]` | 只回日期、是否休息、是否有正文、任务数，给周视图用 |
-| `delete_entry` | `date` | `void` | 软删除 |
+| `delete_entry` | `date` | `void` | 软删除；重复删除幂等；同一天再次 `save_entry` 复用原行并清空 `deleted_at` |
 
 `EntryWithTasks` = `id, date, body, mood, isRest, plan, tasks`。2a 阶段 `tasks` 为空数组，任务表已建但还没有命令写入。
+
+`EntryBrief` = `date, isRest, hasBody, taskCount`；`list_entries` 只返回区间内未删除的行，按日期升序，给周视图用。
 
 `save_entry` 的副作用顺序固定：写 entries → 重新校验该日所有任务 → 返回最新状态。
 
@@ -363,9 +365,9 @@ struct AppError { code: String, message: String }
 | `get_settings` | — | `Settings` |
 | `set_settings` | `Settings` | `Settings` |
 
-`Settings` 只包含：`boundaryHour`、`aiBaseUrl`、`aiModel`、`deviceName`、`theme`。密钥不在其中，也不出现在 `get_settings` 的返回里。
+`Settings` 在 2b 先只落地 `theme`（`'light' | 'dark' | null`，`null` 表示尚未初始化）；`boundaryHour`、`aiBaseUrl`、`aiModel`、`deviceName` 随设置页轮次加入。密钥不在其中，也不出现在 `get_settings` 的返回里。
 
-`theme` 取 `'light' | 'dark'`，首次启动按系统明暗偏好写入。骨架轮（尚无数据库）先存 `localStorage['tidelog-theme']`；M1 建库后写入 `meta` 的 `theme` 键，改走 `get_settings` / `set_settings`。
+`theme` 首次启动按系统明暗偏好写入；旧 `localStorage['tidelog-theme']` 在首次启动迁移到 `meta.theme`，写库成功后删除旧键，之后切换只走 `get_settings` / `set_settings`。
 
 密钥单独走两条命令，只处理存在性：
 
@@ -625,6 +627,8 @@ else                                    → 并发修改
 - UTF-16 偏移与 Rust `char` 偏移互转，含 4 字节字符。
 - 合并状态机：§7.3 六个分支逐条断言，含并发落败进 `conflict_copies`。
 - entries：插入/读取往返、同日第二次写入的 `version_id` / `base_version_id` / `seq`、非法日期与心情拒绝。
+- list/delete：区间过滤、已删行排除、软删除幂等、同日再次写入复用原行并清空 `deleted_at`。
+- settings：空值默认、`theme` 往返、非法主题拒绝。
 - 导出：固定一组数据，比对生成的 Markdown 全文（golden 文件）。
 - 词频：停用词过滤、单字丢弃、专有名词保留。
 - 手动条目（`char_*` 为 NULL）不参与子串校验，正文改动后不被置 `stale`。
@@ -634,12 +638,14 @@ else                                    → 并发修改
 - 候选高亮的偏移在含 emoji 的正文里不偏位。
 - 心情取消选择、休息开关联动正文样式。
 - 周视图在 AI 报错时仍渲染本地块。
-- `src/api/entries.ts` 的 invoke 封装：`get_logical_date` / `get_entry` / `save_entry` 的命令名与 camelCase 参数。
+- `src/api/entries.ts` / `settings.ts` 的 invoke 封装：命令名与 camelCase 参数，含 `list_entries` / `delete_entry` / `get_settings` / `set_settings`。
+- 主题迁移：库里的 `theme` 优先，旧 localStorage 次之，最后系统偏好。
 - 明暗切换：只改 `data-theme`；切换前后栏宽、字号不变；重开保留上次选择。
 - 最小窗口 900×600：侧栏 + 主内容不横向溢出；390 宽侧栏变底部标签栏且正文区不可横向滚动。
 
 **人工验证（Windows）**
 
+- 单实例：应用已打开时再次启动，不开第二个窗口，已有窗口被唤到前台。
 - 最小窗口布局、中文输入法候选框不遮正文。
 - 快照：连续启动两次，`backups/` 只新增一份且不超过 7 份。
 - 断网且未配置密钥：全应用可用，只有 AI 块降级。
@@ -653,7 +659,7 @@ else                                    → 并发修改
 | 阶段 | 内容 | 完成判据 |
 |---|---|---|
 | M0 | 骨架：Tauri 窗口、`ping`、token、明暗切换 | 窗口起得来；ping 往返一次；切换即时生效且重开保留 |
-| M1 | 数据层、迁移、逻辑日、今天页读写 | 能连续记三天，关掉重开内容都在 |
+| M1 | 数据层、迁移、逻辑日、今天页读写、单实例、主题入库、list/delete | 能连续记三天，关掉重开内容都在；第二次启动只聚焦已有窗口 |
 | M2 | 任务条目：手动建、子串校验、`stale` 处理 | 改正文后旧任务标为失效而不是消失 |
 | M3 | 周视图：本地四块、归线 | 不看原文能说出本周做了什么 |
 | M4 | AI：任务提取、周摘要、黑名单过滤 | 断网时全部功能仍可用，只缺自动部分 |
@@ -671,7 +677,7 @@ Android 与多端同步（原 M7 / M8）推迟到 M1–M6 在真实使用中稳�
 | S-1 | 周摘要触发时机 | 影响是否产生用户没要求的调用成本 | 已定（v0.2）：显式按钮，与「正文只在主动触发时送出」一致 |
 | S-2 | 词频候选的最小词频 | 阈值过低会给出无意义的词 | 先取 ≥3 次、长度 ≥2、仅名词类 |
 | S-3 | 合并撤销的保留期 | 影响数据表增长 | 保留全部，不做清理 |
-| S-4 | 是否允许两个进程同时打开同一份数据库 | 会影响 SQLite 的写入正确性 | 已定（v0.2）：`tauri-plugin-single-instance`，后启动的进程唤醒前者 |
+| S-4 | 是否允许两个进程同时打开同一份数据库 | 会影响 SQLite 的写入正确性 | 已实现（v0.7）：`tauri-plugin-single-instance`，后启动的进程唤醒前者 |
 
 S-1、S-4 已在 v0.2 拍板（见上表）。以下三项来自 PRD 的待定问题，结论不变：
 
@@ -687,6 +693,7 @@ S-1、S-4 已在 v0.2 拍板（见上表）。以下三项来自 PRD 的待定�
 
 | 版本 | 日期 | 变更 |
 |---|---|---|
+| 0.7 | 2026-11-22 | 2b：单实例（`tauri-plugin-single-instance`）；`get_settings` / `set_settings` 只落地 `theme`，旧 localStorage 迁移到 `meta.theme`；`list_entries` 返回 `EntryBrief[]`，`delete_entry` 软删除且同日可重新写入。`check:rs` 12 测试、`check:web` 13 测试通过；WebView2 CDP 实窗验证主题持久化与单实例窗口数，`list/delete` 仍无 UI。 |
 | 0.6 | 2026-11-22 | 环境恢复：从 DSH 删除 Tidelog 工作区后，对根目录执行 `icacls /reset` 清掉 DSH 的 capability ACE 与 `Everyone` deny，再执行 `setintegritylevel Medium`，继承子项随之恢复；SQLite 从 `winsqlite3` 切回 `rusqlite bundled`，`check:rs` 8 测试、`check:web` 6 测试通过。 |
 | 0.5 | 2026-11-22 | 实现 M1 前半：迁移 0001 + meta/entries 等表；逻辑日与周起点；`get_logical_date` / `get_entry` / `save_entry`；今天页自动保存。SQLite 改用 Windows 自带 `winsqlite3`：本机 VS18 C 工具链在 agent 进程树里无法启动 `c1.dll`，`bundled` 编不过。 |
 | 0.4 | 2026-11-21 | 对齐 PRD v0.4：界面方向改为 D「Lumen」（macOS 式圆角窗口、228px 侧栏、卡片、蓝色强调）；视觉基线与测试按 D 更新（§1.1、§5.1、§5.4、§10）。 |

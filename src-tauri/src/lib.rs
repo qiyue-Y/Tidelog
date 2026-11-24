@@ -15,7 +15,19 @@ fn ping() -> String {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let mut builder = tauri::Builder::default();
+    #[cfg(desktop)]
+    {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+        }));
+    }
+
+    builder
         .setup(|app| -> Result<(), Box<dyn std::error::Error>> {
             let data_dir = match std::env::var_os("TIDELOG_DATA_DIR") {
                 Some(path) => PathBuf::from(path),
@@ -30,7 +42,11 @@ pub fn run() {
             ping,
             commands::entries::get_logical_date,
             commands::entries::get_entry,
-            commands::entries::save_entry
+            commands::entries::save_entry,
+            commands::entries::list_entries,
+            commands::entries::delete_entry,
+            commands::settings::get_settings,
+            commands::settings::set_settings
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

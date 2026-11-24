@@ -10,6 +10,7 @@ use serde::Serialize;
 use crate::domain::logical_date::DEFAULT_BOUNDARY_HOUR;
 
 pub mod entries;
+pub mod settings;
 
 pub const DB_FILE_NAME: &str = "tidelog.sqlite3";
 
@@ -159,11 +160,30 @@ pub(crate) fn new_uuid(conn: &Connection) -> Result<String, AppError> {
 }
 
 pub(crate) fn meta_get(conn: &Connection, key: &str) -> Result<String, AppError> {
-    conn.query_row("SELECT value FROM meta WHERE key = ?1", [key], |row| {
-        row.get(0)
-    })
-    .optional()?
-    .ok_or_else(|| AppError::new("IO_ERROR", format!("缺少 meta 键 {key}")))
+    meta_get_optional(conn, key)?
+        .ok_or_else(|| AppError::new("IO_ERROR", format!("缺少 meta 键 {key}")))
+}
+
+pub(crate) fn meta_get_optional(conn: &Connection, key: &str) -> Result<Option<String>, AppError> {
+    Ok(conn
+        .query_row("SELECT value FROM meta WHERE key = ?1", [key], |row| {
+            row.get(0)
+        })
+        .optional()?)
+}
+
+pub(crate) fn meta_set(conn: &Connection, key: &str, value: &str) -> Result<(), AppError> {
+    conn.execute(
+        "INSERT INTO meta (key, value) VALUES (?1, ?2)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        [key, value],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn meta_delete(conn: &Connection, key: &str) -> Result<(), AppError> {
+    conn.execute("DELETE FROM meta WHERE key = ?1", [key])?;
+    Ok(())
 }
 
 pub(crate) fn next_seq(conn: &Connection) -> Result<i64, AppError> {

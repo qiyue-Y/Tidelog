@@ -3,7 +3,15 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
 import { invoke } from "@tauri-apps/api/core";
-import { getEntry, getLogicalDate, saveEntry, type Entry } from "./entries";
+import {
+  deleteEntry,
+  getEntry,
+  getLogicalDate,
+  listEntries,
+  saveEntry,
+  type Entry,
+  type EntryBrief,
+} from "./entries";
 
 const invokeMock = vi.mocked(invoke);
 
@@ -49,5 +57,28 @@ describe("entries api", () => {
 
     await expect(saveEntry(input)).resolves.toEqual(entry);
     expect(invokeMock).toHaveBeenCalledWith("save_entry", input);
+  });
+
+  it("passes the date range to list_entries", async () => {
+    const briefs: EntryBrief[] = [
+      { date: "2026-11-21", isRest: true, hasBody: false, taskCount: 0 },
+      { date: "2026-11-22", isRest: false, hasBody: true, taskCount: 2 },
+    ];
+    invokeMock.mockResolvedValue(briefs);
+
+    await expect(listEntries("2026-11-21", "2026-11-22")).resolves.toEqual(briefs);
+    expect(invokeMock).toHaveBeenCalledWith("list_entries", {
+      from: "2026-11-21",
+      to: "2026-11-22",
+    });
+  });
+
+  it("passes the date to delete_entry", async () => {
+    invokeMock.mockResolvedValue(undefined);
+
+    await expect(deleteEntry("2026-11-22")).resolves.toBeUndefined();
+    expect(invokeMock).toHaveBeenCalledWith("delete_entry", {
+      date: "2026-11-22",
+    });
   });
 });

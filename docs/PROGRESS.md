@@ -5,7 +5,7 @@
 
 ## 当前阶段
 
-第 2 轮 2a 完成（2026-11-22）：SQLite（`rusqlite bundled`）+ 迁移 0001、逻辑日、`get_logical_date` / `get_entry` / `save_entry`、今天页自动保存。真实窗口已用 CDP 写入正文和心情，刷新后从 SQLite 恢复；`check:rs` 8 个测试、`check:web` 6 个测试全绿。2026-11-22 已清掉 DSH 留在工作区的 ACL/Low 标签，SQLite 从 `winsqlite3` 回退到 `bundled`。下一步 2b：单实例、主题偏好迁 `meta`、list/delete entries。
+第 2 轮 2b 实现完成（2026-11-22）：单实例、`get_settings` / `set_settings`（主题入 `meta.theme`，旧 localStorage 迁移）、`list_entries` / `delete_entry` 软删除。`check:rs` 12 个测试、`check:web` 13 个测试全绿。2b 已用 WebView2 CDP 在真实窗口验证主题落库/切换/重载保持，以及第二次启动不新增窗口；M1 的“连续三天/03:59–04:00”验收还没做。下一步 M2：任务条目（手动新增、子串校验、stale）。
 
 ## 已完成
 
@@ -32,16 +32,16 @@
 - 2026-11-22　2a 真实窗口：CDP 在 WebView2 里输入正文、点「一般」，SQLite 落行（mood=3, seq=2, version/base_version 链接）；`Page.reload()` 后正文和心情从库恢复。测试库 `.tmp/data-2a`，截图 `.screenshots/app-round2.png`。
 - 2026-11-22　SQLite 暂改 Windows 自带 `winsqlite3`（3.50.4）：本机 VS18 的 `vcvars64.bat` 坏了，`bundled` 的 cc 编译在 agent 进程树里起不了 `c1.dll`；`package.json` 的 `check:rs` / `smoke` 曾设置 `SQLITE3_LIB_DIR` / `SQLITE3_INCLUDE_DIR` 指向 `src-tauri/vendor/sqlite3`。（已回退，见下条。）
 - 2026-11-22　环境恢复：用户从 DSH 删掉 Tidelog 工作区；对根目录执行 `icacls /reset` 清掉 DSH 的 capability ACE 与 `Everyone` deny，再执行 `icacls /setintegritylevel "(CI)(OI)Medium"`；Windows 把变化传给继承子项，抽查 `.git`、`node_modules`、`target`、build-script 均为 Medium。`cargo clean` 删旧 target（5.1 GiB）；`rusqlite` 切回 `bundled`，移除 `SQLITE3_*`。`check:rs` 8 个 Rust 测试、`check:web` 6 个前端测试全绿。
+- 2026-11-22　2b 单实例：加 `tauri-plugin-single-instance` v2.5.5；第二次启动时回调 `unminimize` / `show` / `set_focus` 已有窗口，不再开第二个进程。
+- 2026-11-22　2b 设置与主题：新增 `get_settings` / `set_settings`，主题存 `meta.theme`；首次启动把 `localStorage['tidelog-theme']` 搬进库并删除旧键，之后切换走 IPC。新增 `src/api/settings.ts` 与 `resolveInitialTheme` 测试。
+- 2026-11-22　2b list/delete：`list_entries(from,to)` 返回 `EntryBrief[]`（日期、休息、是否有正文、任务数）；`delete_entry(date)` 软删除，重复删除幂等；同一天再次 `save_entry` 复用原行并清空 `deleted_at`。测试覆盖软删除后重写与区间过滤。
+- 2026-11-22　2b 真实窗口：CDP 连 WebView2；首次启动 `data-theme=dark`、`get_settings.theme=dark`、旧 localStorage 键为空；点主题后 light 且库值 light；`Page.reload()` 后仍 light。第二次启动前后都只有 1 个 `tidelog.exe` 和 1 个页面。测试库 `.tmp/data-2b`。
 
-## 下一步（第 2 轮 2b：M1 收尾）
+## 下一步（M1 人工验收 → M2 任务条目）
 
-1. 单实例：加 `tauri-plugin-single-instance`（S-4 已定），后启动的进程唤醒前一个。
-2. 主题偏好从 `localStorage['tidelog-theme']` 迁到 `meta.theme`，走 `get_settings` / `set_settings`；首次启动把已有 localStorage 值搬过去。
-3. `list_entries(from,to)` 与 `delete_entry(date)`：周视图要用，删除走软删除 `deleted_at`。
-4. 测试：设置读写、软删除、单实例（可人工）；`check:rs` / `check:web` 保持绿。
-5. M1 收尾判据：连续记三天，关掉重开都在；03:59/04:00 边界不串日。
-
-之后是 M2：任务条目（手动新增、子串校验、stale）。任务提取/AI、周复盘、导出仍不做。
+1. 真实窗口验收 2b：切主题后重开保持；第二次双击只聚焦已有窗口。
+2. M1 收尾判据：连续记三天，关掉重开都在；03:59/04:00 边界不串日。
+3. M2：任务条目（手动新增、子串校验、stale）。任务提取/AI、周复盘、导出仍不做。
 
 当前环境重启用（Git Bash）：
 ```
@@ -54,14 +54,13 @@ WEBVIEW2_USER_DATA_FOLDER="$PWD/.tmp/webview2-run" TIDELOG_DATA_DIR="$PWD/.tmp/d
 | 缺口 | 说明 |
 |---|---|
 | WebView2 数据目录 | 当前执行环境默认 `%LOCALAPPDATA%` 路径被拒（os error 5）；启动时设 `WEBVIEW2_USER_DATA_FOLDER` 到项目内 `.tmp/webview2-run` |
-| VS 开发者环境 | 本机 VS18 BuildTools 的 `vcvars64.bat` 仍有报错；当前 agent shell 不自动加载 VS 环境。跑 `cargo` / `check:rs` / `smoke` 前需手动设 MSVC `PATH/INCLUDE/LIB`（MSVC `14.51.36231` + Windows SDK `10.0.26100.0`），或从 x64 Native Tools 命令提示符运行。`bundled` 已在该环境编过，8 个 Rust 测试通过 |
-| 单实例未接 | S-4 已定，2b 加 `tauri-plugin-single-instance` |
+| VS 开发者环境 | 本机 VS18 BuildTools 的 `vcvars64.bat` 仍有报错；当前 agent shell 不自动加载 VS 环境。跑 `cargo` / `check:rs` / `smoke` 前需手动设 MSVC `PATH/INCLUDE/LIB`（MSVC `14.51.36231` + Windows SDK `10.0.26100.0`），或从 x64 Native Tools 命令提示符运行。`bundled` 已在该环境编过，12 个 Rust 测试通过 |
+| 2b 未覆盖项 | 主题只验证 `data-theme` 与库值，未目视配色；单实例只验证进程/页面数，未目视“窗口被唤到前台”；`list_entries` / `delete_entry` 没有 UI，只有 Rust 与 API 单测 |
 | D 的红黄绿标题栏未做 | 第 1 轮保留 Tauri 原生标题栏 + 应用内顶栏；自绘标题栏需要额外窗口权限，后续再评估 |
-| 主题偏好暂存位置 | 现在存 `localStorage['tidelog-theme']`；2b 迁到 `meta.theme`，走 `get_settings` / `set_settings` |
 | 本周/线/设置未做 | 三个导航项暂时禁用；周复盘与线/设置按后续轮次 |
 | 任务条目未接 | `tasks` 表已建，命令与 UI 未做；M2 先做手动任务与子串校验，AI 提取 M4 |
 | 字体未本地打包 | `index.html` 引 Google Fonts；离线回退系统字体，后续可打包 Urbanist / DM Mono |
-| mock 测试范围 | 前端用 `vi.mock` 测 `src/api/entries.ts` 的命令名与 camelCase 参数；完整 Tauri `mockIPC` 未加；真实 IPC 已用 WebView2 CDP 端到端验 |
+| mock 测试范围 | 前端用 `vi.mock` 测 `src/api/entries.ts` 与 `settings.ts` 的命令名和参数；完整 Tauri `mockIPC` 未加；entries 与 settings 已在 WebView2 CDP 端到端验，`list_entries` / `delete_entry` 仍只有单测 |
 | 打包未验证 | MSI/NSIS 生成、WebView2 依赖检测都还没跑过，排在第 5 轮 |
 | 密钥读写未验证 | `keyring` 在 Windows 凭据管理器里的写入/读取、以及无凭据时的降级路径 |
 | 快照策略未定实现 | 触发时机（启动时判断）、7 份轮转、写失败是否阻塞启动 |

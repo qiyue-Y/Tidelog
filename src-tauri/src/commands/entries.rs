@@ -2,7 +2,7 @@ use chrono::Local;
 use serde::Serialize;
 use tauri::State;
 
-use crate::db::entries::EntryWithTasks;
+use crate::db::entries::{EntryBrief, EntryWithTasks};
 use crate::db::{AppError, Db};
 use crate::domain::logical_date::{logical_date, week_start};
 
@@ -37,4 +37,18 @@ pub fn save_entry(
     is_rest: bool,
 ) -> Result<EntryWithTasks, AppError> {
     db.save_entry(&date, &body, mood, &plan, is_rest)
+}
+
+#[tauri::command]
+pub fn list_entries(
+    db: State<'_, Db>,
+    from: String,
+    to: String,
+) -> Result<Vec<EntryBrief>, AppError> {
+    db.list_entries(&from, &to)
+}
+
+#[tauri::command]
+pub fn delete_entry(db: State<'_, Db>, date: String) -> Result<(), AppError> {
+    db.delete_entry(&date)
 }

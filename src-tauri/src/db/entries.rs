@@ -26,6 +26,15 @@ pub struct TaskView {
     pub thread_id: Option<String>,
 }
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EntryBrief {
+    pub date: String,
+    pub is_rest: bool,
+    pub has_body: bool,
+    pub task_count: i64,
+}
+
 struct EntryRow {
     id: String,
     date: String,
@@ -99,11 +108,12 @@ impl Db {
         let mut conn = self.lock()?;
         let tx = conn.transaction()?;
 
+        // 已软删除的行仍占着 log_date 的唯一约束；再次写入时复用该行并清空 deleted_at。
         let existing: Option<(String, String)> = tx
             .query_row(
                 "SELECT id, version_id
                  FROM entries
-                 WHERE log_date = ?1 AND deleted_at IS NULL",
+                 WHERE log_date = ?1",
                 [&date],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
@@ -124,8 +134,8 @@ impl Db {
                 "UPDATE entries
                  SET body = ?1, mood = ?2, is_rest = ?3, plan = ?4,
                      version_id = ?5, base_version_id = ?6, updated_at = ?7,
-                     origin_device = ?8, seq = ?9
-                 WHERE log_date = ?10 AND deleted_at IS NULL",
+                     origin_device = ?8, seq = ?9, deleted_at = NULL
+                 WHERE log_date = ?10",
                 params![
                     body,
                     mood,
@@ -172,6 +182,72 @@ impl Db {
             plan: plan.to_string(),
             tasks,
         })
+    }
+
+    pub fn list_entries(&self, from: &str, to: &str) -> Result<Vec<EntryBrief>, AppError> {
+        let from = parse_date(from)?;
+        let to = parse_date(to)?;
+        if from > to {
+            return Err(AppError::validation("起始日期不能晚于结束日期"));
+        }
+
+        let conn = self.lock()?;
+        let mut stmt = conn.prepare(
+            "SELECT e.log_date, e.is_rest,
+                    CASE WHEN trim(e.body) <> '' THEN 1 ELSE 0 END AS has_body,
+                    (SELECT COUNT(*) FROM tasks t
+                     WHERE t.entry_id = e.id AND t.deleted_at IS NULL) AS task_count
+             FROM entries e
+             WHERE e.deleted_at IS NULL
+               AND e.log_date BETWEEN ?1 AND ?2
+             ORDER BY e.log_date ASC",
+        )?;
+        let rows = stmt.query_map([&from, &to], |row| {
+            Ok(EntryBrief {
+                date: row.get(0)?,
+                is_rest: row.get::<_, i64>(1)? != 0,
+                has_body: row.get::<_, i64>(2)? != 0,
+                task_count: row.get(3)?,
+            })
+        })?;
+
+        let mut entries = Vec::new();
+        for row in rows {
+            entries.push(row?);
+        }
+        Ok(entries)
+    }
+
+    pub fn delete_entry(&self, date: &str) -> Result<(), AppError> {
+        let date = parse_date(date)?;
+        let mut conn = self.lock()?;
+        let tx = conn.transaction()?;
+
+        let exists: Option<String> = tx
+            .query_row(
+                "SELECT id FROM entries
+                 WHERE log_date = ?1 AND deleted_at IS NULL",
+                [&date],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if exists.is_none() {
+            return Ok(());
+        }
+
+        let version = new_uuid(&tx)?;
+        let seq = next_seq(&tx)?;
+        let device = meta_get(&tx, "deviceId")?;
+        let deleted_at = now_iso();
+        tx.execute(
+            "UPDATE entries
+             SET deleted_at = ?1, version_id = ?2, base_version_id = version_id,
+                 updated_at = ?1, origin_device = ?3, seq = ?4
+             WHERE log_date = ?5 AND deleted_at IS NULL",
+            params![&deleted_at, &version, &device, seq, &date],
+        )?;
+        tx.commit()?;
+        Ok(())
     }
 }
 
@@ -299,5 +375,78 @@ mod tests {
             db.get_entry("not-a-date").unwrap_err().code,
             "VALIDATION_FAILED"
         );
+    }
+
+    #[test]
+    fn list_entries_returns_range_and_excludes_deleted() {
+        let db = Db::open_in_memory().unwrap();
+        db.save_entry("2026-11-20", "", None, "", false).unwrap();
+        db.save_entry("2026-11-21", "有正文", Some(3), "", true)
+            .unwrap();
+        db.save_entry("2026-11-23", "", None, "", false).unwrap();
+
+        let entries = db.list_entries("2026-11-20", "2026-11-22").unwrap();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].date, "2026-11-20");
+        assert!(!entries[0].is_rest);
+        assert!(!entries[0].has_body);
+        assert_eq!(entries[0].task_count, 0);
+        assert_eq!(entries[1].date, "2026-11-21");
+        assert!(entries[1].is_rest);
+        assert!(entries[1].has_body);
+
+        db.delete_entry("2026-11-20").unwrap();
+        let entries = db.list_entries("2026-11-20", "2026-11-22").unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].date, "2026-11-21");
+
+        assert_eq!(
+            db.list_entries("2026-11-22", "2026-11-20")
+                .unwrap_err()
+                .code,
+            "VALIDATION_FAILED"
+        );
+    }
+
+    #[test]
+    fn delete_is_soft_and_same_day_can_be_written_again() {
+        let db = Db::open_in_memory().unwrap();
+        let saved = db
+            .save_entry("2026-11-22", "旧内容", None, "", false)
+            .unwrap();
+        let id = saved.id;
+
+        db.delete_entry("2026-11-22").unwrap();
+        assert!(db.get_entry("2026-11-22").unwrap().is_none());
+
+        let deleted_at: Option<String> = {
+            let conn = db.lock().unwrap();
+            conn.query_row(
+                "SELECT deleted_at FROM entries WHERE log_date = '2026-11-22'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap()
+        };
+        assert!(deleted_at.is_some());
+
+        db.delete_entry("2026-11-22").unwrap();
+
+        let restored = db
+            .save_entry("2026-11-22", "新内容", Some(5), "", false)
+            .unwrap();
+        assert_eq!(restored.id, id);
+        assert_eq!(db.get_entry("2026-11-22").unwrap().unwrap().body, "新内容");
+
+        let deleted_at: Option<String> = {
+            let conn = db.lock().unwrap();
+            conn.query_row(
+                "SELECT deleted_at FROM entries WHERE log_date = '2026-11-22'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap()
+        };
+        assert!(deleted_at.is_none());
     }
 }
