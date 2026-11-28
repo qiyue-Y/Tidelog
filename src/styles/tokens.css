@@ -22,6 +22,14 @@
   font-display: swap;
 }
 
+@font-face {
+  font-family: "OPPO Sans 4.0";
+  src: url("../assets/fonts/oppo-sans-4.0-var.ttf") format("truetype");
+  font-style: normal;
+  font-weight: 100 700;
+  font-display: swap;
+}
+
 :root {
   color-scheme: light;
   --bg: #e9e9ec;
@@ -40,10 +48,11 @@
   --accent-soft: color-mix(in srgb, var(--accent) 10%, transparent);
   --accent-softer: color-mix(in srgb, var(--accent) 6%, transparent);
   --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.05);
-  --font-ui: "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Noto Sans SC", system-ui, sans-serif;
-  --font-display: "Urbanist", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+  --font-ui: "Segoe UI", "OPPO Sans 4.0", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Noto Sans SC", system-ui, sans-serif;
+  --font-date: "OPPO Sans 4.0", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+  --font-display: "Urbanist", "OPPO Sans 4.0", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
   --font-text: var(--font-ui);
-  --font-mono: "DM Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  --font-mono: "DM Mono", "OPPO Sans 4.0", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
   --r-lg: 16px;
   --r-md: 12px;
   --r-sm: 9px;

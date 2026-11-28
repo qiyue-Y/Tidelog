@@ -5,7 +5,7 @@
 
 ## 当前阶段
 
-第 2 轮 2b 及补写/字体收尾完成（2026-11-24）：单实例、主题入 `meta.theme`、`list_entries` / `delete_entry` 软删除；今天页支持补写过去日期；自动保存改为日期快照；UI 字体本地化、小字最小 12px。`check:rs` 12 个测试、`check:web` 16 个测试全绿。WebView2 CDP 验过主题持久化、补写不串日、字体加载和 900×600 无横向溢出；2026-11-26 补关窗保存与凌晨提示：正常关窗先保存，失败不关窗；0:00–4:00 页面保持逻辑日并提示写入昨天，04:00 只刷新今天锚点、不自动切当前日期；真实窗口用 WM_CLOSE 验证过最新输入在退出前落库、重开恢复。M1 的“连续三天/03:59–04:00”验收还没做。2026-11-28 配色去暖改中性（明暗两套）；中文字体四候选对比页已出（`.tmp/font-compare/index.html`），**等用户选定后打包**。下一步 M2：任务条目（手动新增、子串校验、stale）。
+第 2 轮 2b 及补写/字体收尾完成（2026-11-24）：单实例、主题入 `meta.theme`、`list_entries` / `delete_entry` 软删除；今天页支持补写过去日期；自动保存改为日期快照；UI 字体本地化、小字最小 12px。`check:rs` 12 个测试、`check:web` 16 个测试全绿。WebView2 CDP 验过主题持久化、补写不串日、字体加载和 900×600 无横向溢出；2026-11-26 补关窗保存与凌晨提示：正常关窗先保存，失败不关窗；0:00–4:00 页面保持逻辑日并提示写入昨天，04:00 只刷新今天锚点、不自动切当前日期；真实窗口用 WM_CLOSE 验证过最新输入在退出前落库、重开恢复。M1 的“连续三天/03:59–04:00”验收还没做。2026-11-28 配色去暖改中性（明暗两套）；中文已定稿 OPPO Sans 4.0（官方可变字体，原样 TTF 打包，左栏署名），西文/数字保持 Segoe UI / Urbanist / DM Mono。下一步 M2：任务条目（手动新增、子串校验、stale）。下一步 M2：任务条目（手动新增、子串校验、stale）。
 
 ## 已完成
 
@@ -44,6 +44,9 @@
 - 2026-11-28　配色去暖：浅色主题由暖米白改为中性纯白（`--content` / `--card` = `#ffffff`，标题栏 `#f5f5f7`，正文 `#1d1d1f`，边线改中性黑透明度）；暗色同步改中性灰黑（`#18181c` 系），`ui/README.md` token 表已同步。WebView2 CDP 实测两套色值、1280×880 无横向溢出、两主题布局盒一致；截图 `.screenshots/ui-neutral-{light,dark}.png`。`check:web` 16 个测试与构建通过。
 - 2026-11-28　中文字体候选：下载 Noto Sans SC / HarmonyOS Sans SC / MiSans / OPPO Sans（许可文件在 `.tmp/font-compare/fonts/licenses/`），本地对比页 `.tmp/font-compare/index.html`（明暗切换，17px 正文 / 13.5px 界面 / 12px 小字 / 38px 标题四种规格）；Chrome 实测四套字体均加载并渲染出差异。**待用户选定后**再打包 WOFF2 进 `src/assets/fonts/` 并改 `--font-ui` / `--font-display` 回退栈。
 - 2026-11-28　UI 审查（子代理，只读，未改代码）：无 P0。P1 四项——禁用「提取任务」按钮 50% 透明后白字对比约 2.29:1；休息日正文 `opacity 0.55` 浅色下对比约 3.79:1；900×600 时心情/计划因 1080px 视口断点塌成单栏；计划卡键盘焦点提示弱。P2 两项——保存失败原因只在悬停 title；原型阶段说明文案待收。是否实施待用户决定。
+- 2026-11-28　审查修复（P1×4 + P2×2，已实施）：禁用按钮改中性底 + `--muted` 文字（不再整体 50% 透明，对比约 2.29→4.3:1）；休息日正文改 `--muted` 文字色（去掉 opacity 0.55）；心情/计划断点 1080→850px，900×600 实测双栏且任务卡顶边在首屏内；计划卡补与正文卡一致的 2px 焦点环；保存失败原因改为卡内常驻文案（顺带修 `errorMessage` 对 Rust `AppError {code,message}` 的解包，原先显示 `[object Object]`）；删掉页脚原型说明、任务空文案与按钮旁提示。真实窗口用「测试库目录临时禁写」触发保存失败→显示可读报错→恢复权限后再编辑自动重试成功。截图 `.screenshots/ui-fixes-{light,dark}.png`、`ui-900-after.png`、`ui-save-error.png`；`check:web` 16 个测试与构建通过。这批改动未提交，等确认。
+- 2026-11-28　中文字体定稿：对比 10 款后选定 OPPO Sans 4.0（官方可变字体，wght 100–700）。按 OPPO 许可**原样打包** `.ttf`（22.7MB，未转格式、未修改），`src/assets/fonts/` 附 `OPPOSans4-LICENSE.txt`；左栏加署名「界面字体：OPPO Sans 4.0（OPPO）」（许可要求软件内署名）。字体栈：`Segoe UI → OPPO Sans 4.0 → 雅黑`，显示层 `Urbanist → OPPO Sans 4.0`，等宽 `DM Mono → OPPO Sans 4.0`；英文/数字不变。CDP 实测：`document.fonts.check` 通过；`CSS.getPlatformFontsForNode` 证明中文由 OPPO 渲染、拉丁仍为 Segoe UI / Urbanist / DM Mono；明暗截图与布局盒不变。文档同步：AGENTS 决定 14、`ui/README.md`、SPEC v0.9。改动未提交。
+- 2026-11-28　日期数字改 OPPO：新增 `--font-date`（OPPO 优先），`.day h1` 不再用 Urbanist；CDP 实测「11 月 28 日」9 个字形全部为 `OPPO-Sans-4.0-SemiBold`，品牌名仍为 Urbanist。字重档位生效。另排查小字偏软：窗口 DPR=1（排除系统缩放）；OPPO Sans 4.0 无 TrueType 指令（无 `fpgm`/`cvt`/`hdmx`，仅 `prep`+`gasp`），微软雅黑有完整指令集——无 hinting 字体在 Windows 小字号下边缘偏软，属字体本身特性；可选缓解：WebView2 像素对齐参数、正文字重提至 450 左右、或接受现状（待定）。
 
 ## 下一步（M1 人工验收 → M2 任务条目）
 

@@ -120,7 +120,17 @@ function formatDate(key: string): {
 }
 
 function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  if (error instanceof Error) return error.message;
+  if (typeof error === "string") return error;
+  if (
+    error &&
+    typeof error === "object" &&
+    "message" in error &&
+    typeof (error as { message: unknown }).message === "string"
+  ) {
+    return (error as { message: string }).message;
+  }
+  return String(error);
 }
 
 function applyTheme(next: Theme) {
@@ -545,6 +555,7 @@ onBeforeUnmount(() => {
             数据只在本机
           </div>
           <p>没有账号，也不上传。记录保存在本机数据库。</p>
+          <p>界面字体：OPPO Sans 4.0（OPPO）</p>
         </div>
       </aside>
 
@@ -640,20 +651,22 @@ onBeforeUnmount(() => {
             <div
               ref="bodyEl"
               class="body"
+              :class="{ rest: isRest }"
               :contenteditable="loadState === 'ready' && !dateBusy"
               spellcheck="false"
               role="textbox"
               aria-multiline="true"
               aria-label="记录正文"
-              :style="{ opacity: isRest ? 0.55 : 1 }"
               @input="onBodyInput"
               @blur="flushSave"
             ></div>
+            <p v-if="saveState === 'error'" class="save-error" role="status">
+              保存失败：{{ saveError }}。继续编辑会再次尝试保存。
+            </p>
             <div class="entry-foot">
               <button class="btn" type="button" disabled title="任务提取在后续轮次">
                 提取任务
               </button>
-              <span class="foot-hint">任务提取在后续轮次</span>
             </div>
           </section>
 
@@ -695,11 +708,8 @@ onBeforeUnmount(() => {
               <div class="card-head">
                 <span class="label">任务条目</span><span class="count">{{ taskCount }} 条</span>
               </div>
-              <p class="empty">还没有任务条目。</p>
             </section>
           </div>
-
-          <p class="proto-note">第 2 轮：可补写过去日期；任务、周复盘未接。</p>
         </div>
       </main>
     </div>
@@ -999,7 +1009,7 @@ html[data-theme="dark"] .ping.error .dot { background: #ff8a80; }
 }
 .day h1 {
   margin: 0;
-  font-family: var(--font-display);
+  font-family: var(--font-date);
   font-size: 38px;
   line-height: 1.08;
   letter-spacing: -0.035em;
@@ -1158,8 +1168,9 @@ html[data-theme="dark"] .save-state.error { color: #ff8a80; }
   font-size: 17px;
   line-height: 1.9;
   max-width: 62ch;
-  transition: opacity 0.18s ease;
+  transition: color 0.18s ease;
 }
+.body.rest { color: var(--muted); }
 .plan:empty::before {
   content: attr(data-placeholder);
   color: var(--muted);
@@ -1172,6 +1183,13 @@ html[data-theme="dark"] .save-state.error { color: #ff8a80; }
   padding-top: 14px;
   border-top: 1px solid var(--line-soft);
 }
+.save-error {
+  margin: 10px 0 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: #b42318;
+}
+html[data-theme="dark"] .save-error { color: #ff8a80; }
 .btn {
   display: inline-flex;
   align-items: center;
@@ -1189,7 +1207,8 @@ html[data-theme="dark"] .save-state.error { color: #ff8a80; }
   transition: transform 0.14s var(--ease), background-color 0.14s var(--ease);
 }
 .btn:disabled {
-  opacity: 0.5;
+  background: var(--surface);
+  color: var(--muted);
   cursor: not-allowed;
   box-shadow: none;
 }
@@ -1198,7 +1217,6 @@ html[data-theme="dark"] .save-state.error { color: #ff8a80; }
   transform: translateY(-1px);
 }
 .btn:not(:disabled):active { transform: translateY(1px) scale(0.985); }
-.foot-hint { font-size: 12px; color: var(--muted); }
 
 .grid {
   display: grid;
@@ -1255,19 +1273,10 @@ html[data-theme="dark"] .mood button[aria-checked="true"] {
 .plan:focus { color: var(--ink); }
 .plan-card:focus-within {
   border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
-}
-.empty {
-  margin: 6px 0 0;
-  font-size: 13.5px;
-  color: var(--muted);
-}
-.proto-note {
-  margin: 24px 0 0;
-  font-size: 12px;
-  color: var(--muted);
+  box-shadow: 0 0 0 3px var(--accent-softer), var(--shadow-card);
 }
 
-@media (max-width: 1080px) {
+@media (max-width: 850px) {
   .mood-card,
   .plan-card { grid-column: span 12; }
 }
@@ -1328,7 +1337,6 @@ html[data-theme="dark"] .mood button[aria-checked="true"] {
   .plan-card,
   .tasks-card { padding: 16px 16px 18px; }
   .mood button { height: 38px; font-size: 12.5px; }
-  .proto-note { margin-top: 18px; }
 }
 @media (prefers-reduced-motion: reduce) {
   *,

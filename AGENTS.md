@@ -38,7 +38,7 @@ PRD 说做什么，SPEC 说怎么落地。两者冲突时以 PRD 为准，并回
 11. 主题偏好：骨架轮存 `localStorage['tidelog-theme']`；M1 建库后写入 `meta.theme`，走 `get_settings` / `set_settings`。
 12. 不做：自定义配色、主题编辑器、按内容或时段自动换色。
 13. 今天页允许通过日期导航补写过去日期，未来日期不可选；切换日期前以快照保存当前记录，保存失败就留在当前日期。
-14. UI 字体用系统 `Segoe UI` + `Microsoft YaHei UI`（中文）；Urbanist / DM Mono 以本地 WOFF2 打包，不再从 Google Fonts 在线加载；桌面小字最小 12px。
+14. UI 字体：西文/数字默认系统 `Segoe UI`；品牌名用 Urbanist，日期数字与中文统一用 `OPPO Sans 4.0`（官方可变字体，原样打包 TTF 22.7MB；OPPO 许可要求软件内署名、禁止修改字体文件、禁止单独分发字体），等宽数字用 DM Mono。Urbanist / DM Mono 以本地 WOFF2 打包，不再从 Google Fonts 在线加载；桌面小字最小 12px。
 
 ## 解释与汇报的规矩（用户反馈，硬要求）
 

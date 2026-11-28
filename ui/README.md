@@ -20,7 +20,7 @@
 - 你要的「像 mac 应用、圆润一点」：窗口 chrome、红黄绿按钮、磨砂侧栏、卡片分区，先像一个桌面软件，再谈内容。
 - 写作仍是主角：今天页占主内容区，正文 17px / 1.9，最大 62ch；心情、计划、任务在右侧或下方，不跟正文抢位置。
 - 蓝色只出现在选中态、主按钮和焦点环；窗口、侧栏、卡片保持中性，不会在写作时分走注意力。
-- 代价：窗口 chrome + 228px 侧栏（900px 窗口下收窄到 204px）占空间，最小窗口定在 900×600；毛玻璃在低端机上可能掉帧，正式版可降级为纯色侧栏；Urbanist 不覆盖中文，中文回退 PingFang SC / 微软雅黑。
+- 代价：窗口 chrome + 228px 侧栏（900px 窗口下收窄到 204px）占空间，最小窗口定在 900×600；毛玻璃在低端机上可能掉帧，正式版可降级为纯色侧栏；Urbanist 不覆盖中文，中文由本地打包的 OPPO Sans 4.0 提供（加载失败才回退 PingFang SC / 微软雅黑）。
 
 ## 实现备注（第 1 轮）
 
@@ -54,6 +54,8 @@ Tauri 原生标题栏保留；D 原型的红黄绿窗口按钮没搬，应用内
 
 2026-11-28：两套主题去暖改中性。浅色为纯白（原暖米白 `#f2f1ec` / `#fffdf8` 系），卡片与主内容区同为白色，靠发丝线与投影分层；暗色同步改中性灰黑（原偏棕 `#1a1915` 系）。
 
-排版与圆角：`--font-ui` = `Segoe UI` + `Microsoft YaHei UI`（中文）；`--font-display` = Urbanist（本地 WOFF2，只用于大号日期/品牌）；`--font-mono` = DM Mono（本地 WOFF2）；桌面小字最小 12px，小字不用 600 字重、不加中文字距；`--r-window:20px` / `--r-lg:16px` / `--r-md:12px` / `--r-sm:9px` / `--r-btn:10px`；正文 17px / 1.9 / 最大 62ch。
+排版与圆角：`--font-ui` = `Segoe UI`（西文/数字）+ `OPPO Sans 4.0`（中文，本地 TTF，官方可变字重 100–700）；`--font-date` = `OPPO Sans 4.0`（日期数字与「月/日」同一字体）；`--font-display` = Urbanist（本地 WOFF2，只用于品牌名）；`--font-mono` = DM Mono（本地 WOFF2，中文回退 OPPO Sans 4.0）；桌面小字最小 12px，小字不用 600 字重、不加中文字距；`--r-window:20px` / `--r-lg:16px` / `--r-md:12px` / `--r-sm:9px` / `--r-btn:10px`；正文 17px / 1.9 / 最大 62ch。
+
+2026-11-28：中文正文与界面字统一为 OPPO Sans 4.0（官方可变字体，原样打包；按 OPPO 许可在左栏署名「界面字体：OPPO Sans 4.0（OPPO）」，不改字体文件、不单独分发字体）；日期数字也随中文用 OPPO，其余西文/数字仍由 Segoe UI / Urbanist（仅品牌名）/ DM Mono 承担。
 
 切换时只改 `document.documentElement.dataset.theme`，不改任何尺寸变量。静态原型用 `localStorage` 记偏好；正式版已存进 `meta.theme`，走 `get_settings` / `set_settings`。

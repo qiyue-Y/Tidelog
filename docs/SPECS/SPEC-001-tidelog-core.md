@@ -3,8 +3,8 @@
 | 项 | 值 |
 |---|---|
 | 状态 | 已确认 |
-| 版本 | 0.8 |
-| 日期 | 2026-11-24 |
+| 版本 | 0.9 |
+| 日期 | 2026-11-28 |
 | 关联 | `PRD.html` v0.5 |
 | 覆盖范围 | Windows 桌面端 P0 详细到可直接实现；月/年复盘只定契约；Android 与多端同步暂不实现 |
 | 平台 | Windows 桌面（Tauri 2） |
@@ -428,7 +428,7 @@ Android 推迟，本期不建移动端路由与条件编译分支。将来做时
   - 浅色：桌面 `#dfdedb`、窗口 `#f2f1ec`、内容 `#f7f6f1`、卡片 `#fffdf8`、正文 `#26251e`、次级 `#5a5850`、强调 `#2456d6`。
   - 暗色：桌面 `#1a1915`、窗口 `#23221c`、内容 `#1e1d18`、卡片 `#292822`、正文 `#dfdedb`、次级 `#9e9d99`、强调 `#7ea2ff`。
 - 圆角同一套：窗口 20、卡片 16、面板 12、控件 9–10；侧栏、标题栏、卡片不另起一套。
-- 字体：UI 用系统 `Segoe UI` + `Microsoft YaHei UI`（中文），显示用 Urbanist，数字用 DM Mono；Urbanist / DM Mono 以 WOFF2 本地打包，不走 Google Fonts。桌面小字最小 12px，小字不用 600 字重、不加中文字距。正文 17px / 1.9，最大 62ch。
+- 字体：西文/数字默认系统 `Segoe UI`；中文与日期数字用 `OPPO Sans 4.0`（官方可变字体，原样 TTF 打包到 `src/assets/fonts/`；许可要求软件内署名、禁止修改字体文件、禁止单独分发字体）；品牌名用 Urbanist，等宽数字用 DM Mono；Urbanist / DM Mono 以 WOFF2 本地打包，不走 Google Fonts。桌面小字最小 12px，小字不用 600 字重、不加中文字距。正文 17px / 1.9，最大 62ch。
 - 切换入口在应用内顶栏右侧；首启按系统偏好，之后读 `theme`。切换只改 `data-theme`，字号、行高、栏宽不变。
 - 侧栏选中项用蓝色淡底 + 蓝色图标；蓝色只出现在选中态、主按钮和焦点环，正文保持中性。
 - 第 1 轮保留 Tauri 原生标题栏；D 原型的红黄绿窗口按钮不搬，应用内顶栏承担品牌、Rust 通道状态与明暗切换。自绘标题栏需要额外窗口权限，后续再评估。
@@ -699,6 +699,7 @@ S-1、S-4 已在 v0.2 拍板（见上表）。以下三项来自 PRD 的待定�
 
 | 版本 | 日期 | 变更 |
 |---|---|---|
+| 0.9 | 2026-11-28 | 字体定稿：中文与日期数字统一 `OPPO Sans 4.0`（官方可变字体，原样 TTF 打包并署名），其余西文/数字保持 Segoe UI / Urbanist（品牌名）/ DM Mono。明暗主题去暖改中性（浅色纯白、暗色灰黑）。审查修复：禁用按钮对比、休息日文字色、心情/计划断点 850px、计划卡焦点环、保存失败内联原因（含 Rust `AppError` 解包）。 |
 | 0.8 | 2026-11-24 | 字体与补写：UI 改用系统 `Segoe UI` / `Microsoft YaHei UI`，Urbanist / DM Mono 本地 WOFF2；桌面小字最小 12px。今天页增加日期导航与过去日期补写，未来不可选；正文取消占位文案；保存改为日期快照，切日期前等待保存，防止串日。`check:rs` 12、`check:web` 16 测试通过；WebView2 CDP 验证补写/回今天/字体加载，900×600 今天与补写状态均无横向溢出。 |
 | 0.7 | 2026-11-22 | 2b：单实例（`tauri-plugin-single-instance`）；`get_settings` / `set_settings` 只落地 `theme`，旧 localStorage 迁移到 `meta.theme`；`list_entries` 返回 `EntryBrief[]`，`delete_entry` 软删除且同日可重新写入。`check:rs` 12 测试、`check:web` 13 测试通过；WebView2 CDP 实窗验证主题持久化与单实例窗口数，`list/delete` 仍无 UI。 |
 | 0.6 | 2026-11-22 | 环境恢复：从 DSH 删除 Tidelog 工作区后，对根目录执行 `icacls /reset` 清掉 DSH 的 capability ACE 与 `Everyone` deny，再执行 `setintegritylevel Medium`，继承子项随之恢复；SQLite 从 `winsqlite3` 切回 `rusqlite bundled`，`check:rs` 8 测试、`check:web` 6 测试通过。 |
