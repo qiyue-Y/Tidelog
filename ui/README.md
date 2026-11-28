@@ -39,19 +39,21 @@ Tauri 原生标题栏保留；D 原型的红黄绿窗口按钮没搬，应用内
 
 | token | 浅色 | 暗色 | 用途 |
 |---|---|---|---|
-| `--bg` | `#dfdedb` | `#1a1915` | 桌面底 |
-| `--surface` | `#d3d2ce` | `#26251e` | 次级面板 |
-| `--window` | `#f2f1ec` | `#23221c` | 窗口底 |
-| `--chrome` | `#e8e6df` | `#2b2a23` | 标题栏 |
-| `--content` | `#f7f6f1` | `#1e1d18` | 主内容区 |
-| `--card` | `#fffdf8` | `#292822` | 卡片 |
-| `--ink` | `#26251e` | `#dfdedb` | 正文 |
-| `--muted` | `#5a5850` | `#9e9d99` | 次级文字 |
+| `--bg` | `#e9e9ec` | `#141417` | 桌面底 |
+| `--surface` | `#ececee` | `#232327` | 次级面板 |
+| `--window` | `#fafafb` | `#1b1b1f` | 窗口底 |
+| `--chrome` | `#f5f5f7` | `#212125` | 标题栏 |
+| `--content` | `#ffffff` | `#18181c` | 主内容区 |
+| `--card` | `#ffffff` | `#202025` | 卡片 |
+| `--ink` | `#1d1d1f` | `#e6e6ea` | 正文 |
+| `--muted` | `#6e6e73` | `#9b9ba1` | 次级文字 |
 | `--accent` | `#2456d6` | `#7ea2ff` | 选中、主按钮、焦点环 |
 | `--accent-ink` | `#ffffff` | `#10162a` | 强调色上的文字 |
-| `--line` | `rgba(38,37,30,.12)` | `rgba(223,222,219,.12)` | 边线 |
-| `--sidebar` | `rgba(232,230,223,.72)` | `rgba(43,42,35,.74)` | 侧栏毛玻璃 |
+| `--line` | `rgba(0,0,0,.10)` | `rgba(255,255,255,.12)` | 边线 |
+| `--sidebar` | `rgba(245,245,247,.72)` | `rgba(33,33,37,.74)` | 侧栏毛玻璃 |
 
-排版与圆角：`--font-display` / `--font-text` = Urbanist + 中文回退；`--font-mono` = DM Mono；`--r-window:20px` / `--r-lg:16px` / `--r-md:12px` / `--r-sm:9px` / `--r-btn:10px`；正文 17px / 1.9 / 最大 62ch。
+2026-11-28：两套主题去暖改中性。浅色为纯白（原暖米白 `#f2f1ec` / `#fffdf8` 系），卡片与主内容区同为白色，靠发丝线与投影分层；暗色同步改中性灰黑（原偏棕 `#1a1915` 系）。
 
-切换时只改 `document.documentElement.dataset.theme`，不改任何尺寸变量。原型用 `localStorage` 记偏好；正式版 M1 建库后存进 `meta.theme`，走 `get_settings` / `set_settings`。
+排版与圆角：`--font-ui` = `Segoe UI` + `Microsoft YaHei UI`（中文）；`--font-display` = Urbanist（本地 WOFF2，只用于大号日期/品牌）；`--font-mono` = DM Mono（本地 WOFF2）；桌面小字最小 12px，小字不用 600 字重、不加中文字距；`--r-window:20px` / `--r-lg:16px` / `--r-md:12px` / `--r-sm:9px` / `--r-btn:10px`；正文 17px / 1.9 / 最大 62ch。
+
+切换时只改 `document.documentElement.dataset.theme`，不改任何尺寸变量。静态原型用 `localStorage` 记偏好；正式版已存进 `meta.theme`，走 `get_settings` / `set_settings`。

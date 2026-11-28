@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Tidelog 产品需求文档 v0.4</title>
+<title>Tidelog 产品需求文档 v0.5</title>
 <style>
 :root{
   --paper:#FBFAF8;
@@ -149,13 +149,13 @@ textarea.rest{color:var(--faint);background:#FAFAF8}
 
 <main>
 <header>
-  <div class="kicker">Product Requirements · v0.4</div>
+  <div class="kicker">Product Requirements · v0.5</div>
   <h1>Tidelog</h1>
   <p class="lede">个人日记与复盘应用。日记照常自由地写，复盘只做短的评述；两者并行，互不吞并。每周一次压缩，每一条反复出现的问题沿时间累积成一条线。</p>
   <div class="meta">
     <span><b>使用者</b> 作者本人（单用户）</span>
     <span><b>平台</b> Windows 桌面（Android 推迟）</span>
-    <span><b>日期</b> 2026-11-04 · 修订 2026-11-21</span>
+    <span><b>日期</b> 2026-11-04 · 修订 2026-11-24</span>
     <span><b>状态</b> 已确认</span>
   </div>
 </header>
@@ -314,11 +314,12 @@ textarea.rest{color:var(--faint);background:#FAFAF8}
   </tbody>
 </table>
 
-<p><strong>布局。</strong>打开应用默认落在今天。顶部是日期；中间一块自由文本区，占位提示为「今天干了啥」；下方依次是心情、计划、以及「今天休息」开关。</p>
+<p><strong>布局。</strong>打开应用默认落在今天。顶部是日期和日期导航（前一天 / 后一天、日期选择、回今天）；中间一块自由文本区，不显示占位文案；下方依次是心情、计划、以及休息开关。</p>
 
 <table>
   <thead><tr><th style="width:24%">区域</th><th>规则</th></tr></thead>
   <tbody>
+    <tr><td>日期导航</td><td>可切到过去任意一天补写；未来日期不可选。切换日期前先保存当前记录，保存失败就留在当前日期。</td></tr>
     <tr><td>正文</td><td>可空。一段自由文本，长度不设上限，但不鼓励写长。不做字数统计、不做写作提示。</td></tr>
     <tr><td>心情</td><td>五档：很低 / 偏低 / 一般 / 不错 / 很好。可空。选填不构成任何「今日评分」。</td></tr>
     <tr><td>计划</td><td>自由文本，可空。<strong>没有完成 / 未完成状态，不参与任何统计，不出现在周摘要的计数里。</strong></td></tr>
@@ -329,7 +330,8 @@ textarea.rest{color:var(--faint);background:#FAFAF8}
 <p><strong>处理规则。</strong></p>
 <ul>
   <li>同一天再次打开是继续编辑，永不产生第二条记录。</li>
-  <li>保存是自动的，没有保存按钮，切换页面即落盘。</li>
+  <li>过去日期可以补写；打开过去日期时，正文、心情、计划、休息都按该日读取和保存。</li>
+  <li>保存是自动的，没有保存按钮；切换日期或退出前先保存当前记录。保存失败时停在当前日期，不把旧内容写到新日期。</li>
   <li>一天的边界默认在凌晨 04:00。00:00–03:59 写下的内容计入前一天，以适配熬夜场景。<span class="tag">决策</span><span class="tag tbd">具体时刻待定</span></li>
   <li>日期与边界时间均按设备本地时区计算，不联网校时。</li>
 </ul>
@@ -347,7 +349,7 @@ textarea.rest{color:var(--faint);background:#FAFAF8}
         <span class="switch-label">今天休息</span>
       </label>
     </div>
-    <textarea id="entryText" rows="4" placeholder="今天干了啥"></textarea>
+    <textarea id="entryText" rows="4"></textarea>
     <div class="d-row">
       <span class="d-label">心情</span>
       <div class="mood" id="mood">
@@ -730,6 +732,13 @@ textarea.rest{color:var(--faint);background:#FAFAF8}
 <table>
   <thead><tr><th style="width:10%">版本</th><th style="width:16%">日期</th><th>变更</th></tr></thead>
   <tbody>
+    <tr>
+      <td>v0.5</td>
+      <td>2026-11-24</td>
+      <td>
+        今天页增加日期导航与过去日期补写；未来日期不可选，切换日期前保存当前记录（FR-01）。界面字体改为系统中文 UI 字体，Urbanist / DM Mono 本地打包，小字下限 12px（视觉基线）。取消正文占位文案。
+      </td>
+    </tr>
     <tr>
       <td>v0.4</td>
       <td>2026-11-21</td>

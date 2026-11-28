@@ -3,6 +3,8 @@ import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { getEntry, getLogicalDate, saveEntry } from "./api/entries";
 import { ping } from "./api/ping";
 import { getSettings, setSettings } from "./api/settings";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { shiftDate } from "./lib/date";
 import {
   resolveInitialTheme,
   resolveTheme,
@@ -13,6 +15,13 @@ import {
 type PingState = "checking" | "ok" | "error";
 type LoadState = "loading" | "ready" | "error";
 type SaveState = "idle" | "pending" | "saving" | "saved" | "error";
+type EntrySnapshot = {
+  date: string;
+  body: string;
+  mood: number | null;
+  plan: string;
+  isRest: boolean;
+};
 
 const weekdays = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
 const moods = ["很低", "偏低", "一般", "不错", "很好"] as const;
@@ -24,8 +33,10 @@ const theme = ref<Theme>(
   ),
 );
 const dateKey = ref("");
+const todayKey = ref("");
 const dateLabel = ref("—");
 const weekday = ref("");
+const dateYear = ref("");
 const isRest = ref(false);
 const mood = ref<number | null>(null);
 const bodyText = ref("");
@@ -37,15 +48,43 @@ const loadState = ref<LoadState>("loading");
 const saveState = ref<SaveState>("idle");
 const loadError = ref("");
 const saveError = ref("");
+const closeError = ref("");
 const pingState = ref<PingState>("checking");
 const pingText = ref("连接中");
 const pingTitle = ref("正在检查 Rust 通道");
 const themeError = ref("");
+const dateBusy = ref(false);
+const clockHour = ref(new Date().getHours());
 
 let saveTimer: number | null = null;
 let saveInFlight = false;
-let saveQueued = false;
+let pendingSave: EntrySnapshot | null = null;
+let flushResolvers: Array<(ok: boolean) => void> = [];
+let dirty = false;
+let loadToken = 0;
 let themeTouched = false;
+let closeInFlight = false;
+let unlistenClose: (() => void) | null = null;
+let clockTimer: number | null = null;
+let lastCalendarDay = new Date().toDateString();
+
+const isToday = computed(
+  () => !dateKey.value || dateKey.value === todayKey.value,
+);
+const entryLabel = computed(() => (isToday.value ? "今天" : "补写"));
+const dateMeta = computed(() =>
+  [dateYear.value, weekday.value].filter(Boolean).join(" · "),
+);
+const restLabel = computed(() => (isToday.value ? "今天休息" : "这天休息"));
+const canGoNext = computed(
+  () => !!dateKey.value && dateKey.value < todayKey.value,
+);
+const canNavigate = computed(
+  () => loadState.value === "ready" && !dateBusy.value,
+);
+const showLateHint = computed(
+  () => clockHour.value < 4 && isToday.value && !!dateKey.value,
+);
 
 const themeTitle = computed(() =>
   themeError.value
@@ -65,13 +104,18 @@ const saveLabel = computed(() => {
   return "";
 });
 
-function formatDate(key: string): { label: string; weekday: string } {
+function formatDate(key: string): {
+  label: string;
+  weekday: string;
+  year: string;
+} {
   const [year, month, day] = key.split("-").map(Number);
-  if (!year || !month || !day) return { label: "—", weekday: "" };
+  if (!year || !month || !day) return { label: "—", weekday: "", year: "" };
   const date = new Date(year, month - 1, day);
   return {
     label: `${month} 月 ${day} 日`,
     weekday: weekdays[date.getDay()] ?? "",
+    year: String(year),
   };
 }
 
@@ -129,19 +173,20 @@ async function loadThemeSettings() {
   }
 }
 
-async function loadToday() {
+async function loadDate(date: string) {
+  const token = ++loadToken;
   loadState.value = "loading";
   loadError.value = "";
+  saveError.value = "";
   try {
-    // 逻辑日由 Rust 算，前端不重复实现 04:00 边界。
-    const logical = await getLogicalDate();
-    const date = logical.date;
+    const entry = await getEntry(date);
+    if (token !== loadToken) return;
+
     dateKey.value = date;
     const formatted = formatDate(date);
     dateLabel.value = formatted.label;
     weekday.value = formatted.weekday;
-
-    const entry = await getEntry(date);
+    dateYear.value = formatted.year;
     bodyText.value = entry?.body ?? "";
     planText.value = entry?.plan ?? "";
     isRest.value = entry?.isRest ?? false;
@@ -150,48 +195,100 @@ async function loadToday() {
     if (bodyEl.value) bodyEl.value.innerText = bodyText.value;
     if (planEl.value) planEl.value.innerText = planText.value;
 
+    dirty = false;
+    pendingSave = null;
+    if (saveTimer !== null) {
+      window.clearTimeout(saveTimer);
+      saveTimer = null;
+    }
     loadState.value = "ready";
     saveState.value = "saved";
+  } catch (error) {
+    if (token !== loadToken) return;
+    loadState.value = "error";
+    loadError.value = errorMessage(error);
+  }
+}
+
+async function bootstrapDate() {
+  try {
+    // 逻辑日由 Rust 算，前端不重复实现 04:00 边界。
+    const logical = await getLogicalDate();
+    todayKey.value = logical.date;
+    await loadDate(logical.date);
   } catch (error) {
     loadState.value = "error";
     loadError.value = errorMessage(error);
   }
 }
 
-async function runSave() {
-  if (loadState.value !== "ready" || !dateKey.value) return;
-  if (saveInFlight) {
-    saveQueued = true;
-    return;
+async function refreshTodayKey() {
+  try {
+    const logical = await getLogicalDate();
+    todayKey.value = logical.date;
+  } catch {
+    // 拿不到新逻辑日时保留旧值；日期跳转仍可用，保存目标不变。
   }
+}
+
+function tickClock() {
+  const now = new Date();
+  const hour = now.getHours();
+  const wasLate = clockHour.value < 4;
+  const day = now.toDateString();
+  const dayChanged = day !== lastCalendarDay;
+
+  clockHour.value = hour;
+  lastCalendarDay = day;
+
+  if ((wasLate && hour >= 4) || dayChanged) {
+    void refreshTodayKey();
+  }
+}
+
+function currentSnapshot(): EntrySnapshot {
+  return {
+    date: dateKey.value,
+    body: bodyText.value,
+    mood: mood.value === null ? null : mood.value + 1,
+    plan: planText.value,
+    isRest: isRest.value,
+  };
+}
+
+async function runSave() {
+  if (loadState.value !== "ready" || !dateKey.value || saveInFlight) return;
 
   saveInFlight = true;
   saveError.value = "";
-  while (saveQueued) {
-    saveQueued = false;
+  let ok = true;
+  while (pendingSave) {
+    const snapshot = pendingSave;
+    pendingSave = null;
     saveState.value = "saving";
     try {
-      await saveEntry({
-        date: dateKey.value,
-        body: bodyText.value,
-        mood: mood.value === null ? null : mood.value + 1,
-        plan: planText.value,
-        isRest: isRest.value,
-      });
+      await saveEntry(snapshot);
       saveState.value = "saved";
     } catch (error) {
       saveState.value = "error";
       saveError.value = errorMessage(error);
+      ok = false;
       break;
     }
   }
   saveInFlight = false;
+  if (ok && pendingSave === null && saveTimer === null) dirty = false;
+
+  const resolvers = flushResolvers;
+  flushResolvers = [];
+  resolvers.forEach((resolve) => resolve(ok));
 }
 
 function scheduleSave() {
-  if (loadState.value !== "ready") return;
+  if (loadState.value !== "ready" || dateBusy.value) return;
+  dirty = true;
+  pendingSave = currentSnapshot();
   saveState.value = "pending";
-  saveQueued = true;
   if (saveTimer !== null) window.clearTimeout(saveTimer);
   saveTimer = window.setTimeout(() => {
     saveTimer = null;
@@ -199,14 +296,73 @@ function scheduleSave() {
   }, 800);
 }
 
-function flushSave() {
-  if (loadState.value !== "ready") return;
+function flushSave(): Promise<boolean> {
+  if (loadState.value !== "ready" || !dateKey.value) {
+    return Promise.resolve(true);
+  }
   if (saveTimer !== null) {
     window.clearTimeout(saveTimer);
     saveTimer = null;
   }
-  saveQueued = true;
+  if (!dirty && !saveInFlight && !pendingSave) return Promise.resolve(true);
+  if (dirty) pendingSave = currentSnapshot();
+
+  const result = new Promise<boolean>((resolve) => {
+    flushResolvers.push(resolve);
+  });
   void runSave();
+  return result;
+}
+
+async function switchDate(next: string): Promise<boolean> {
+  if (!next || next === dateKey.value || dateBusy.value) return false;
+  if (loadState.value !== "ready") return false;
+
+  dateBusy.value = true;
+  const saved = await flushSave();
+  if (!saved) {
+    dateBusy.value = false;
+    return false;
+  }
+  await loadDate(next);
+  dateBusy.value = false;
+  return loadState.value === "ready";
+}
+
+function goPrevious() {
+  if (!canNavigate.value || !dateKey.value) return;
+  void switchDate(shiftDate(dateKey.value, -1));
+}
+
+function goNext() {
+  if (!canNavigate.value || !canGoNext.value) return;
+  void switchDate(shiftDate(dateKey.value, 1));
+}
+
+function onDatePicked(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const value = input.value;
+  if (!value) return;
+  if (todayKey.value && value > todayKey.value) {
+    input.value = dateKey.value;
+    return;
+  }
+  void switchDate(value).then((ok) => {
+    if (!ok) input.value = dateKey.value;
+  });
+}
+
+async function returnToday() {
+  if (dateBusy.value) return;
+  try {
+    const logical = await getLogicalDate();
+    todayKey.value = logical.date;
+    if (dateKey.value !== logical.date) {
+      await switchDate(logical.date);
+    }
+  } catch (error) {
+    loadError.value = errorMessage(error);
+  }
 }
 
 function onBodyInput(event: Event) {
@@ -221,12 +377,12 @@ function onPlanInput(event: Event) {
 
 function toggleRest() {
   isRest.value = !isRest.value;
-  flushSave();
+  void flushSave();
 }
 
 function pickMood(index: number) {
   mood.value = mood.value === index ? null : index;
-  flushSave();
+  void flushSave();
 }
 
 async function checkPing() {
@@ -246,7 +402,33 @@ async function checkPing() {
 }
 
 function beforeUnload() {
-  flushSave();
+  void flushSave();
+}
+
+async function setupCloseGuard() {
+  try {
+    const appWindow = getCurrentWindow();
+    unlistenClose = await appWindow.onCloseRequested(async (event) => {
+      event.preventDefault();
+      if (closeInFlight) return;
+
+      closeInFlight = true;
+      closeError.value = "";
+      const saved = await flushSave();
+      if (!saved) {
+        closeInFlight = false;
+        return;
+      }
+      try {
+        await appWindow.destroy();
+      } catch (error) {
+        closeInFlight = false;
+        closeError.value = errorMessage(error);
+      }
+    });
+  } catch (error) {
+    console.error("关闭保存监听注册失败", error);
+  }
 }
 
 onMounted(() => {
@@ -254,12 +436,17 @@ onMounted(() => {
   window.addEventListener("beforeunload", beforeUnload);
   void loadThemeSettings();
   void checkPing();
-  void loadToday();
+  void bootstrapDate();
+  void setupCloseGuard();
+  lastCalendarDay = new Date().toDateString();
+  clockTimer = window.setInterval(tickClock, 30_000);
 });
 
 onBeforeUnmount(() => {
   window.removeEventListener("beforeunload", beforeUnload);
+  unlistenClose?.();
   if (saveTimer !== null) window.clearTimeout(saveTimer);
+  if (clockTimer !== null) window.clearInterval(clockTimer);
 });
 </script>
 
@@ -313,7 +500,13 @@ onBeforeUnmount(() => {
       <aside class="sidebar">
         <nav class="nav" aria-label="主导航">
           <span class="nav-label">记录</span>
-          <button class="nav-item" type="button" aria-current="page">
+          <button
+            class="nav-item"
+            type="button"
+            :aria-current="isToday ? 'page' : undefined"
+            :disabled="dateBusy"
+            @click="returnToday"
+          >
             <svg viewBox="0 0 24 24">
               <circle cx="12" cy="12" r="4" />
               <path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
@@ -359,8 +552,54 @@ onBeforeUnmount(() => {
         <div class="page">
           <div class="day-row">
             <div class="day">
-              <h1>{{ dateLabel }}</h1>
-              <span class="wd">{{ weekday }}</span>
+              <button
+                class="date-arrow"
+                type="button"
+                aria-label="前一天"
+                title="前一天"
+                :disabled="!canNavigate"
+                @click="goPrevious"
+              >
+                ‹
+              </button>
+              <div class="day-heading">
+                <h1>{{ dateLabel }}</h1>
+                <span class="wd">{{ dateMeta }}</span>
+                <span v-if="!isToday && !!dateKey" class="backfill-badge">补写</span>
+              </div>
+              <button
+                class="date-arrow"
+                type="button"
+                aria-label="后一天"
+                title="后一天"
+                :disabled="!canNavigate || !canGoNext"
+                @click="goNext"
+              >
+                ›
+              </button>
+              <label class="date-pick" title="选择日期">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <rect x="3" y="5" width="18" height="16" rx="2" />
+                  <path d="M8 3v4M16 3v4M3 10h18" />
+                </svg>
+                <input
+                  type="date"
+                  :value="dateKey"
+                  :max="todayKey"
+                  :disabled="!dateKey || dateBusy"
+                  aria-label="选择日期"
+                  @change="onDatePicked"
+                />
+              </label>
+              <button
+                v-if="!isToday && !!dateKey"
+                class="today-button"
+                type="button"
+                :disabled="dateBusy"
+                @click="returnToday"
+              >
+                回今天
+              </button>
             </div>
             <div class="day-actions">
               <button
@@ -369,23 +608,31 @@ onBeforeUnmount(() => {
                 role="switch"
                 type="button"
                 :aria-checked="isRest"
-                :disabled="loadState !== 'ready'"
+                :disabled="loadState !== 'ready' || dateBusy"
                 :title="loadState === 'ready' ? '切换休息日' : '正在读取记录'"
                 @click="toggleRest"
               >
                 <span class="track"></span>
-                <span>{{ isRest ? "休息日" : "今天休息" }}</span>
+                <span>{{ isRest ? "休息日" : restLabel }}</span>
               </button>
             </div>
           </div>
+
+          <p v-if="showLateHint" class="late-hint" role="status">
+            凌晨记录会写入 {{ dateLabel }}（04:00 前算前一天）。
+          </p>
 
           <p v-if="loadState === 'error'" class="load-error">
             读取记录失败：{{ loadError }}
           </p>
 
+          <p v-if="closeError" class="load-error">
+            关闭窗口失败：{{ closeError }}
+          </p>
+
           <section class="card entry">
             <div class="card-head">
-              <span class="label">今天</span>
+              <span class="label">{{ entryLabel }}</span>
               <span class="save-state" :class="saveState" :title="saveError">
                 {{ saveLabel }}
               </span>
@@ -393,12 +640,11 @@ onBeforeUnmount(() => {
             <div
               ref="bodyEl"
               class="body"
-              :contenteditable="loadState === 'ready'"
+              :contenteditable="loadState === 'ready' && !dateBusy"
               spellcheck="false"
               role="textbox"
               aria-multiline="true"
-              aria-label="今天的正文"
-              data-placeholder="今天干了啥"
+              aria-label="记录正文"
               :style="{ opacity: isRest ? 0.55 : 1 }"
               @input="onBodyInput"
               @blur="flushSave"
@@ -421,7 +667,7 @@ onBeforeUnmount(() => {
                   type="button"
                   role="radio"
                   :aria-checked="mood === index"
-                  :disabled="loadState !== 'ready'"
+                  :disabled="loadState !== 'ready' || dateBusy"
                   @click="pickMood(index)"
                 >
                   {{ item }}
@@ -434,7 +680,7 @@ onBeforeUnmount(() => {
               <div
                 ref="planEl"
                 class="plan"
-                :contenteditable="loadState === 'ready'"
+                :contenteditable="loadState === 'ready' && !dateBusy"
                 spellcheck="false"
                 role="textbox"
                 aria-multiline="true"
@@ -453,7 +699,7 @@ onBeforeUnmount(() => {
             </section>
           </div>
 
-          <p class="proto-note">第 2 轮：正文、心情、计划、休息已落盘；任务、周复盘未接。</p>
+          <p class="proto-note">第 2 轮：可补写过去日期；任务、周复盘未接。</p>
         </div>
       </main>
     </div>
@@ -489,6 +735,7 @@ html[data-theme="dark"] .topbar {
   display: flex;
   align-items: center;
   gap: 9px;
+  font-family: var(--font-display);
   font-size: 14px;
   font-weight: 600;
   letter-spacing: -0.01em;
@@ -528,7 +775,7 @@ html[data-theme="dark"] .topbar {
   border-radius: 999px;
   background: var(--card);
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: 12px;
   cursor: pointer;
   transition: border-color 0.14s, color 0.14s;
 }
@@ -558,7 +805,7 @@ html[data-theme="dark"] .ping.error .dot { background: #ff8a80; }
   background: var(--card);
   border: 1px solid var(--line-soft);
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: 12px;
 }
 .local svg {
   width: 13px;
@@ -577,7 +824,7 @@ html[data-theme="dark"] .ping.error .dot { background: #ff8a80; }
   padding: 0;
   cursor: pointer;
   user-select: none;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--muted);
   white-space: nowrap;
 }
@@ -639,11 +886,10 @@ html[data-theme="dark"] .ping.error .dot { background: #ff8a80; }
   gap: 3px;
 }
 .nav-label {
-  font-size: 10.5px;
+  font-size: 12px;
   color: var(--muted);
-  letter-spacing: 0.08em;
   padding: 6px 10px;
-  font-weight: 600;
+  font-weight: 500;
 }
 .nav-item {
   display: flex;
@@ -695,7 +941,7 @@ html[data-theme="dark"] .ping.error .dot { background: #ff8a80; }
   align-items: center;
   gap: 7px;
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 500;
 }
 .side-note svg {
   width: 14px;
@@ -706,7 +952,7 @@ html[data-theme="dark"] .ping.error .dot { background: #ff8a80; }
 }
 .side-note p {
   margin: 5px 0 0;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--muted);
   line-height: 1.55;
 }
@@ -733,15 +979,23 @@ html[data-theme="dark"] .ping.error .dot { background: #ff8a80; }
 
 .day-row {
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   gap: 18px;
   margin-bottom: 20px;
 }
 .day {
   display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.day-heading {
+  display: flex;
   align-items: baseline;
   gap: 10px;
   min-width: 0;
+  flex-wrap: wrap;
 }
 .day h1 {
   margin: 0;
@@ -753,17 +1007,101 @@ html[data-theme="dark"] .ping.error .dot { background: #ff8a80; }
   white-space: nowrap;
 }
 .wd {
-  font-size: 14.5px;
+  font-size: 13.5px;
   color: var(--muted);
   font-weight: 500;
+  white-space: nowrap;
+}
+.date-arrow,
+.date-pick,
+.today-button {
+  height: 30px;
+  border: 1px solid var(--line-soft);
+  border-radius: 9px;
+  background: var(--card);
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: color 0.14s var(--ease), border-color 0.14s var(--ease);
+}
+.date-arrow {
+  width: 30px;
+  padding: 0;
+  font-size: 19px;
+  line-height: 1;
+  flex: none;
+}
+.date-pick {
+  width: 30px;
+  position: relative;
+  flex: none;
+}
+.date-pick svg {
+  width: 16px;
+  height: 16px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.date-pick input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+.date-arrow:hover:not(:disabled),
+.date-pick:hover,
+.today-button:hover:not(:disabled) {
+  color: var(--ink);
+  border-color: var(--line);
+}
+.date-arrow:disabled,
+.today-button:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+.date-pick:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.today-button {
+  padding: 0 10px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.backfill-badge {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-radius: 999px;
+  padding: 2px 8px;
+  white-space: nowrap;
 }
 .day-actions {
   margin-left: auto;
   display: flex;
   align-items: center;
   gap: 16px;
-  padding-bottom: 4px;
 }
+.late-hint {
+  margin: -8px 0 16px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--accent-softer);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
 .load-error {
   margin: -6px 0 16px;
   font-size: 12px;
@@ -779,8 +1117,8 @@ html[data-theme="dark"] .load-error { color: #ff8a80; }
   transition: background-color 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
 }
 .label {
-  font-size: 11.5px;
-  font-weight: 600;
+  font-size: 12px;
+  font-weight: 500;
   color: var(--muted);
   letter-spacing: 0.02em;
 }
@@ -793,7 +1131,7 @@ html[data-theme="dark"] .load-error { color: #ff8a80; }
 .card-head .count {
   margin-left: auto;
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 12px;
   color: var(--muted);
   background: var(--surface);
   border-radius: 999px;
@@ -801,7 +1139,7 @@ html[data-theme="dark"] .load-error { color: #ff8a80; }
 }
 .save-state {
   margin-left: auto;
-  font-size: 10.5px;
+  font-size: 12px;
   color: var(--muted);
 }
 .save-state.saving { color: var(--accent); }
@@ -822,7 +1160,6 @@ html[data-theme="dark"] .save-state.error { color: #ff8a80; }
   max-width: 62ch;
   transition: opacity 0.18s ease;
 }
-.body:empty::before,
 .plan:empty::before {
   content: attr(data-placeholder);
   color: var(--muted);
@@ -861,7 +1198,7 @@ html[data-theme="dark"] .save-state.error { color: #ff8a80; }
   transform: translateY(-1px);
 }
 .btn:not(:disabled):active { transform: translateY(1px) scale(0.985); }
-.foot-hint { font-size: 11.5px; color: var(--muted); }
+.foot-hint { font-size: 12px; color: var(--muted); }
 
 .grid {
   display: grid;
@@ -888,7 +1225,7 @@ html[data-theme="dark"] .save-state.error { color: #ff8a80; }
   border-radius: 9px;
   background: transparent;
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 500;
   cursor: pointer;
   transition: background-color 0.14s var(--ease), color 0.14s var(--ease), box-shadow 0.14s var(--ease);
@@ -901,7 +1238,7 @@ html[data-theme="dark"] .save-state.error { color: #ff8a80; }
   background: var(--card);
   color: var(--accent);
   font-weight: 600;
-  box-shadow: 0 1px 2px rgba(38, 37, 30, 0.12);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.1);
 }
 .mood button:disabled { opacity: 0.5; cursor: not-allowed; }
 html[data-theme="dark"] .mood button[aria-checked="true"] {
@@ -926,7 +1263,7 @@ html[data-theme="dark"] .mood button[aria-checked="true"] {
 }
 .proto-note {
   margin: 24px 0 0;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--muted);
 }
 
@@ -974,7 +1311,7 @@ html[data-theme="dark"] .mood button[aria-checked="true"] {
     justify-content: center;
     gap: 3px;
     padding: 0 12px;
-    font-size: 10px;
+    font-size: 11.5px;
     border-radius: 10px;
   }
   .nav-item svg { width: 20px; height: 20px; }
@@ -990,7 +1327,7 @@ html[data-theme="dark"] .mood button[aria-checked="true"] {
   .mood-card,
   .plan-card,
   .tasks-card { padding: 16px 16px 18px; }
-  .mood button { height: 38px; font-size: 11.5px; }
+  .mood button { height: 38px; font-size: 12.5px; }
   .proto-note { margin-top: 18px; }
 }
 @media (prefers-reduced-motion: reduce) {

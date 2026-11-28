@@ -5,7 +5,7 @@
 
 ## 当前阶段
 
-第 2 轮 2b 实现完成（2026-11-22）：单实例、`get_settings` / `set_settings`（主题入 `meta.theme`，旧 localStorage 迁移）、`list_entries` / `delete_entry` 软删除。`check:rs` 12 个测试、`check:web` 13 个测试全绿。2b 已用 WebView2 CDP 在真实窗口验证主题落库/切换/重载保持，以及第二次启动不新增窗口；M1 的“连续三天/03:59–04:00”验收还没做。下一步 M2：任务条目（手动新增、子串校验、stale）。
+第 2 轮 2b 及补写/字体收尾完成（2026-11-24）：单实例、主题入 `meta.theme`、`list_entries` / `delete_entry` 软删除；今天页支持补写过去日期；自动保存改为日期快照；UI 字体本地化、小字最小 12px。`check:rs` 12 个测试、`check:web` 16 个测试全绿。WebView2 CDP 验过主题持久化、补写不串日、字体加载和 900×600 无横向溢出；2026-11-26 补关窗保存与凌晨提示：正常关窗先保存，失败不关窗；0:00–4:00 页面保持逻辑日并提示写入昨天，04:00 只刷新今天锚点、不自动切当前日期；真实窗口用 WM_CLOSE 验证过最新输入在退出前落库、重开恢复。M1 的“连续三天/03:59–04:00”验收还没做。2026-11-28 配色去暖改中性（明暗两套）；中文字体四候选对比页已出（`.tmp/font-compare/index.html`），**等用户选定后打包**。下一步 M2：任务条目（手动新增、子串校验、stale）。
 
 ## 已完成
 
@@ -36,11 +36,19 @@
 - 2026-11-22　2b 设置与主题：新增 `get_settings` / `set_settings`，主题存 `meta.theme`；首次启动把 `localStorage['tidelog-theme']` 搬进库并删除旧键，之后切换走 IPC。新增 `src/api/settings.ts` 与 `resolveInitialTheme` 测试。
 - 2026-11-22　2b list/delete：`list_entries(from,to)` 返回 `EntryBrief[]`（日期、休息、是否有正文、任务数）；`delete_entry(date)` 软删除，重复删除幂等；同一天再次 `save_entry` 复用原行并清空 `deleted_at`。测试覆盖软删除后重写与区间过滤。
 - 2026-11-22　2b 真实窗口：CDP 连 WebView2；首次启动 `data-theme=dark`、`get_settings.theme=dark`、旧 localStorage 键为空；点主题后 light 且库值 light；`Page.reload()` 后仍 light。第二次启动前后都只有 1 个 `tidelog.exe` 和 1 个页面。测试库 `.tmp/data-2b`。
+- 2026-11-24　字体本地化：下载 Urbanist 可变 WOFF2 与 DM Mono 400/500 WOFF2（OFL 许可），移除 Google Fonts 链接；UI 改为 `Segoe UI` + `Microsoft YaHei UI`，Urbanist 只用于显示层；`nav-label`/`save-state`/`label`/`foot-hint`/`side-note` 等小字统一 12px，小字字重降到 500，去掉中文小字字距与 Windows 上的强制 antialiased。
+- 2026-11-24　日期导航与补写：日期行加前一天/后一天、原生日期选择、回今天；过去日期显示「补写」、正文不显示占位、休息文案「这天休息」；未来日期不可选。自动保存改为日期快照，切换日期先 `await` 保存，保存失败不切换。
+- 2026-11-24　补写/字体真实窗口：CDP 切到 2026-11-23，正文写入「补写测试内容」后立刻切回今天，昨天落库正确、今天仍为空；切回昨天内容还在；点「回今天」回到 2026-11-24。`document.fonts.check` 返回 Urbanist/DM Mono 已加载；900×600 的今天状态与补写状态都无横向溢出。截图 `.screenshots/app-font-date.png`、`app-font-date-900.png`、`app-font-date-past-900.png`。
+- 2026-11-24　文档：PRD 升到 v0.5（FR-01 日期导航/补写、字体与 12px 小字基线），SPEC 升到 v0.8（日期快照、本地字体、测试项）；`AGENTS.md` 与 `ui/README.md` 同步。
+- 2026-11-26　关窗保存与凌晨提示：`onCloseRequested` 拦截关窗，先保存当前日期快照，失败留在窗口；补 `core:window:allow-destroy`。0:00–4:00 页面保持逻辑日并提示“写入昨天”；04:00 只刷新 `todayKey`，不自动切当前 `dateKey`，后一天/回今天变为可用。真实窗口 WM_CLOSE 验证：输入后立即关窗，226ms 内落库，重开内容恢复；`check:web` 16 个测试与构建通过。
+- 2026-11-28　配色去暖：浅色主题由暖米白改为中性纯白（`--content` / `--card` = `#ffffff`，标题栏 `#f5f5f7`，正文 `#1d1d1f`，边线改中性黑透明度）；暗色同步改中性灰黑（`#18181c` 系），`ui/README.md` token 表已同步。WebView2 CDP 实测两套色值、1280×880 无横向溢出、两主题布局盒一致；截图 `.screenshots/ui-neutral-{light,dark}.png`。`check:web` 16 个测试与构建通过。
+- 2026-11-28　中文字体候选：下载 Noto Sans SC / HarmonyOS Sans SC / MiSans / OPPO Sans（许可文件在 `.tmp/font-compare/fonts/licenses/`），本地对比页 `.tmp/font-compare/index.html`（明暗切换，17px 正文 / 13.5px 界面 / 12px 小字 / 38px 标题四种规格）；Chrome 实测四套字体均加载并渲染出差异。**待用户选定后**再打包 WOFF2 进 `src/assets/fonts/` 并改 `--font-ui` / `--font-display` 回退栈。
+- 2026-11-28　UI 审查（子代理，只读，未改代码）：无 P0。P1 四项——禁用「提取任务」按钮 50% 透明后白字对比约 2.29:1；休息日正文 `opacity 0.55` 浅色下对比约 3.79:1；900×600 时心情/计划因 1080px 视口断点塌成单栏；计划卡键盘焦点提示弱。P2 两项——保存失败原因只在悬停 title；原型阶段说明文案待收。是否实施待用户决定。
 
 ## 下一步（M1 人工验收 → M2 任务条目）
 
-1. 真实窗口验收 2b：切主题后重开保持；第二次双击只聚焦已有窗口。
-2. M1 收尾判据：连续记三天，关掉重开都在；03:59/04:00 边界不串日。
+1. M1 收尾判据：连续记三天，关掉重开都在；03:59/04:00 边界不串日。
+2. 真实窗口可再目视确认：补写日期、字体配色、单实例聚焦。
 3. M2：任务条目（手动新增、子串校验、stale）。任务提取/AI、周复盘、导出仍不做。
 
 当前环境重启用（Git Bash）：
@@ -56,10 +64,11 @@ WEBVIEW2_USER_DATA_FOLDER="$PWD/.tmp/webview2-run" TIDELOG_DATA_DIR="$PWD/.tmp/d
 | WebView2 数据目录 | 当前执行环境默认 `%LOCALAPPDATA%` 路径被拒（os error 5）；启动时设 `WEBVIEW2_USER_DATA_FOLDER` 到项目内 `.tmp/webview2-run` |
 | VS 开发者环境 | 本机 VS18 BuildTools 的 `vcvars64.bat` 仍有报错；当前 agent shell 不自动加载 VS 环境。跑 `cargo` / `check:rs` / `smoke` 前需手动设 MSVC `PATH/INCLUDE/LIB`（MSVC `14.51.36231` + Windows SDK `10.0.26100.0`），或从 x64 Native Tools 命令提示符运行。`bundled` 已在该环境编过，12 个 Rust 测试通过 |
 | 2b 未覆盖项 | 主题只验证 `data-theme` 与库值，未目视配色；单实例只验证进程/页面数，未目视“窗口被唤到前台”；`list_entries` / `delete_entry` 没有 UI，只有 Rust 与 API 单测 |
+| 补写未覆盖项 | 日期导航已 CDP 验证；原生日期选择器的弹出层没有点开过，只验证了 input 的 `max` 和前后一天 |
+| 凌晨提示未实测 | 0:00–4:00 的提示没有改系统时钟做真实时间验证；代码里按本地小时 `< 4` 显示。关窗保存失败路径也未模拟（需要故意让数据库写入失败） |
 | D 的红黄绿标题栏未做 | 第 1 轮保留 Tauri 原生标题栏 + 应用内顶栏；自绘标题栏需要额外窗口权限，后续再评估 |
 | 本周/线/设置未做 | 三个导航项暂时禁用；周复盘与线/设置按后续轮次 |
 | 任务条目未接 | `tasks` 表已建，命令与 UI 未做；M2 先做手动任务与子串校验，AI 提取 M4 |
-| 字体未本地打包 | `index.html` 引 Google Fonts；离线回退系统字体，后续可打包 Urbanist / DM Mono |
 | mock 测试范围 | 前端用 `vi.mock` 测 `src/api/entries.ts` 与 `settings.ts` 的命令名和参数；完整 Tauri `mockIPC` 未加；entries 与 settings 已在 WebView2 CDP 端到端验，`list_entries` / `delete_entry` 仍只有单测 |
 | 打包未验证 | MSI/NSIS 生成、WebView2 依赖检测都还没跑过，排在第 5 轮 |
 | 密钥读写未验证 | `keyring` 在 Windows 凭据管理器里的写入/读取、以及无凭据时的降级路径 |

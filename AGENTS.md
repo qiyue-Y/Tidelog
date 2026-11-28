@@ -2,20 +2,20 @@
 
 给下一次接手这个仓库的 Agent 看的。只写「从代码里读不出来的东西」。
 
-> 最后整理：2026-11-22（DSH 工作区删除、ACL 清理、SQLite 回 bundled 后）。
+> 最后整理：2026-11-24（字体本地化、日期补写、自动保存快照后）。
 
 ## 这是什么
 
 个人日记 + 周复盘桌面应用。单用户、无账号、数据只在本机。
 Windows 桌面端（Tauri 2 + Rust + Vue 3 + TypeScript）。**Android 与多端同步已推迟，本期不写。**
-当前阶段：第 2 轮 2b 实现完成（单实例、主题入 `meta.theme`、`list_entries` / `delete_entry` 软删除；`check:rs` 12 个、`check:web` 13 个测试全绿；真实窗口 CDP 验过主题持久化与单实例窗口数）。M1 的连续三天验收还没做。下一步 M2：任务条目（手动新增、子串校验、stale）；任务提取仍在后续轮次。每轮开工第一件事读 `docs/PROGRESS.md`。
+当前阶段：第 2 轮 2b 及补写/字体收尾完成（单实例、主题入库、list/delete、日期导航与过去日期补写、自动保存快照、字体本地化；`check:rs` 12 个、`check:web` 16 个测试全绿；WebView2 CDP 验过主题持久化、补写不串日、字体加载与 900×600 布局）。M1 的连续三天验收还没做。下一步 M2：任务条目（手动新增、子串校验、stale）；任务提取仍在后续轮次。每轮开工第一件事读 `docs/PROGRESS.md`。
 
 ## 文档地图（读哪个）
 
 | 文件 | 是什么 | 什么时候读 |
 |---|---|---|
-| `PRD.html` v0.4 | 产品定义，**唯一事实源**。含明确不做的事 | 任何需求判断有疑问时 |
-| `docs/SPECS/SPEC-001-tidelog-core.md` v0.7 | 技术设计：选型、表结构、命令契约、不变量、AI 规则 | 动手写代码前必读 |
+| `PRD.html` v0.5 | 产品定义，**唯一事实源**。含明确不做的事 | 任何需求判断有疑问时 |
+| `docs/SPECS/SPEC-001-tidelog-core.md` v0.8 | 技术设计：选型、表结构、命令契约、不变量、AI 规则 | 动手写代码前必读 |
 | `docs/research/ai-iteration-workflow.md` | 迭代节奏调研（外部资料） | 调整工作流程时参考 |
 | `docs/PROGRESS.md` | 当前阶段、下一步、已知缺口 | **每轮开工第一件事读它**，收尾时改它 |
 | `ui/README.md` | 方向 D 定稿、明暗主题、token 清单与落地方式 | 改界面前读 |
@@ -37,6 +37,8 @@ PRD 说做什么，SPEC 说怎么落地。两者冲突时以 PRD 为准，并回
 10. 界面方向定为 D「Lumen」：macOS 式圆角窗口、228px 左侧栏、卡片分区，蓝色为唯一强调色。明暗两套主题**只换配色**，不换字号、行高、栏宽与布局；首启按系统偏好，之后记住选择。
 11. 主题偏好：骨架轮存 `localStorage['tidelog-theme']`；M1 建库后写入 `meta.theme`，走 `get_settings` / `set_settings`。
 12. 不做：自定义配色、主题编辑器、按内容或时段自动换色。
+13. 今天页允许通过日期导航补写过去日期，未来日期不可选；切换日期前以快照保存当前记录，保存失败就留在当前日期。
+14. UI 字体用系统 `Segoe UI` + `Microsoft YaHei UI`（中文）；Urbanist / DM Mono 以本地 WOFF2 打包，不再从 Google Fonts 在线加载；桌面小字最小 12px。
 
 ## 解释与汇报的规矩（用户反馈，硬要求）
 
@@ -68,6 +70,7 @@ PRD 说做什么，SPEC 说怎么落地。两者冲突时以 PRD 为准，并回
 ```
 src-tauri/src/{commands,domain,db,ai,export,sync}/    Rust 侧，一个模块一类对象
 src-tauri/migrations/NNNN_*.sql                       迁移，已发布的文件禁止改
+src/assets/fonts/                                     Urbanist / DM Mono WOFF2 + OFL
 src/{api,stores,views,styles}/                       前端
 ui/                                                  界面静态稿，不是产品代码
 .tmp/ .screenshots/                                  一次性脚本与截图，被 git 忽略
