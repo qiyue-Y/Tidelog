@@ -914,6 +914,25 @@ onBeforeUnmount(() => {
                 </svg>
               </button>
             </div>
+            <div
+              class="mood day-mood"
+              role="radiogroup"
+              aria-label="今天的心情"
+            >
+              <button
+                v-for="(item, index) in moods"
+                :key="item"
+                type="button"
+                role="radio"
+                :aria-checked="mood === index"
+                :aria-label="item"
+                :title="item"
+                :disabled="loadState !== 'ready' || dateBusy"
+                @click="pickMood(index)"
+              >
+                <MoodFace :level="index" />
+              </button>
+            </div>
           </div>
 
           <p v-if="showLateHint" class="late-hint" role="status">
@@ -932,26 +951,6 @@ onBeforeUnmount(() => {
             <div class="card-head entry-head" @click="focusEntry">
               <span v-if="isToday" class="label">今天</span>
               <span v-else-if="dateKey" class="backfill-badge">补写</span>
-              <div
-                class="mood entry-mood"
-                role="radiogroup"
-                aria-label="今天的心情"
-                @click.stop
-              >
-                <button
-                  v-for="(item, index) in moods"
-                  :key="item"
-                  type="button"
-                  role="radio"
-                  :aria-checked="mood === index"
-                  :aria-label="item"
-                  :title="item"
-                  :disabled="loadState !== 'ready' || dateBusy"
-                  @click="pickMood(index)"
-                >
-                  <MoodFace :level="index" />
-                </button>
-              </div>
             </div>
             <div class="entry-field">
               <div
@@ -969,63 +968,61 @@ onBeforeUnmount(() => {
             <p v-if="saveState === 'error'" class="save-error" role="status">
               保存失败：{{ saveError }}。继续编辑会再次尝试保存。
             </p>
+            <div class="entry-divider" role="separator"></div>
+            <div class="task-list" role="list">
+              <div
+                v-for="task in tasks"
+                :key="task.id"
+                class="task-item"
+                :class="{ stale: task.stale }"
+                role="listitem"
+              >
+                <span class="task-text">{{ task.text }}</span>
+                <span v-if="task.stale" class="task-stale">原文已修改</span>
+                <button
+                  class="task-del"
+                  type="button"
+                  aria-label="删除任务条目"
+                  :disabled="!canEditDay"
+                  @click="removeTaskItem(task)"
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M6 6l12 12M18 6L6 18" />
+                  </svg>
+                </button>
+              </div>
+            </div>
+            <div
+              class="task-add"
+              :class="{ 'with-items': tasks.length > 0 }"
+            >
+              <button
+                class="task-add-icon"
+                type="button"
+                aria-label="添加任务条目"
+                :disabled="!canEditDay || taskAdding"
+                @click="submitTaskItem"
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M12 5v14M5 12h14" />
+                </svg>
+              </button>
+              <input
+                ref="taskInputEl"
+                v-model="taskInput"
+                class="task-input"
+                type="text"
+                placeholder="添加任务条目"
+                :disabled="!canEditDay"
+                @keydown="onTaskKeydown"
+              />
+            </div>
+            <p v-if="taskError" class="task-error" role="status">
+              {{ taskError }}
+            </p>
           </section>
 
           <div class="stack">
-            <section class="card task-card">
-              <div class="card-head task-head">
-                <span class="label">任务</span>
-              </div>
-              <div class="task-list" role="list">
-                <div
-                  v-for="task in tasks"
-                  :key="task.id"
-                  class="task-item"
-                  :class="{ stale: task.stale }"
-                  role="listitem"
-                >
-                  <span class="task-text">{{ task.text }}</span>
-                  <span v-if="task.stale" class="task-stale">原文已修改</span>
-                  <button
-                    class="task-del"
-                    type="button"
-                    aria-label="删除任务条目"
-                    :disabled="!canEditDay"
-                    @click="removeTaskItem(task)"
-                  >
-                    <svg viewBox="0 0 24 24" aria-hidden="true">
-                      <path d="M6 6l12 12M18 6L6 18" />
-                    </svg>
-                  </button>
-                </div>
-              </div>
-              <div class="task-add">
-                <button
-                  class="task-add-icon"
-                  type="button"
-                  aria-label="添加任务条目"
-                  :disabled="!canEditDay || taskAdding"
-                  @click="submitTaskItem"
-                >
-                  <svg viewBox="0 0 24 24" aria-hidden="true">
-                    <path d="M12 5v14M5 12h14" />
-                  </svg>
-                </button>
-                <input
-                  ref="taskInputEl"
-                  v-model="taskInput"
-                  class="task-input"
-                  type="text"
-                  placeholder="添加任务条目"
-                  :disabled="!canEditDay"
-                  @keydown="onTaskKeydown"
-                />
-              </div>
-              <p v-if="taskError" class="task-error" role="status">
-                {{ taskError }}
-              </p>
-            </section>
-
             <section class="card plan-card">
               <div class="card-head" @click="focusPlanInput"><span class="label">计划</span></div>
               <div class="plan-list" role="list">
@@ -1486,6 +1483,11 @@ html[data-theme="dark"] .load-error { color: #ff8a80; }
   max-width: 62ch;
   transition: color 0.18s ease;
 }
+.entry-divider {
+  height: 1px;
+  background: var(--line-soft);
+  margin: 16px 0 6px;
+}
 .save-error {
   margin: 10px 0 0;
   font-size: var(--text-small);
@@ -1500,7 +1502,6 @@ html[data-theme="dark"] .save-error { color: #ff8a80; }
   gap: 16px;
   margin-top: 16px;
 }
-.task-card,
 .plan-card { padding: 18px 22px 16px; }
 .plan-card .card-head { cursor: pointer; }
 
@@ -1508,10 +1509,6 @@ html[data-theme="dark"] .save-error { color: #ff8a80; }
   display: grid;
   grid-template-columns: repeat(5, 1fr);
   gap: 5px;
-  margin-top: 8px;
-  padding: 4px;
-  border-radius: 12px;
-  background: var(--surface);
 }
 .mood button {
   display: grid;
@@ -1539,15 +1536,13 @@ html[data-theme="dark"] .save-error { color: #ff8a80; }
 html[data-theme="dark"] .mood button[aria-checked="true"] {
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
 }
-.entry-mood {
+.day-mood {
   margin-left: auto;
-  margin-top: 0;
+  flex: none;
   grid-template-columns: repeat(5, 34px);
   gap: 3px;
-  padding: 3px;
-  border-radius: 10px;
 }
-.entry-mood button {
+.day-mood button {
   width: 34px;
   height: 30px;
   border-radius: 8px;
@@ -1692,13 +1687,22 @@ html[data-theme="dark"] .mood button[aria-checked="true"] {
 .task-del:hover { background: var(--accent-softer); color: var(--ink); }
 .plan-del:disabled,
 .task-del:disabled { cursor: not-allowed; }
-.plan-add,
+.plan-add {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line-soft);
+}
 .task-add {
   display: flex;
   align-items: center;
   gap: 8px;
   margin-top: 8px;
   padding-top: 10px;
+}
+.task-add.with-items {
   border-top: 1px solid var(--line-soft);
 }
 .plan-add-icon,
@@ -1757,8 +1761,7 @@ html[data-theme="dark"] .mood button[aria-checked="true"] {
 }
 html[data-theme="dark"] .plan-error,
 html[data-theme="dark"] .task-error { color: #ff8a80; }
-.plan-card:focus-within,
-.task-card:focus-within {
+.plan-card:focus-within {
   border-color: color-mix(in srgb, var(--accent) 35%, var(--line));
 }
 

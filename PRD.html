@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Tidelog 产品需求文档 v0.14</title>
+<title>Tidelog 产品需求文档 v0.15</title>
 <style>
 :root{
   --paper:#FBFAF8;
@@ -140,7 +140,7 @@ textarea:focus,input:focus,button:focus-visible{outline:2px solid var(--accent);
 
 <main>
 <header>
-  <div class="kicker">Product Requirements · v0.14</div>
+  <div class="kicker">Product Requirements · v0.15</div>
   <h1>Tidelog</h1>
   <p class="lede">个人日记与复盘应用。日记照常自由地写，复盘只做短的评述；两者并行，互不吞并。每周一次压缩，每一条反复出现的问题沿时间累积成一条线。</p>
   <div class="meta">
@@ -304,7 +304,7 @@ textarea:focus,input:focus,button:focus-visible{outline:2px solid var(--accent);
   </tbody>
 </table>
 
-<p><strong>布局。</strong>打开应用默认落在今天。左侧栏可折叠为图标栏；主区顶部是日期和日期导航（前一天 / 后一天、日历选择、回今天）；正文卡头部左侧是「今天」/「补写」，右上角是五档心情，下方是自由文本区；正文卡下面依次是任务条目区与今日计划（待办），两块卡片都铺满整行。保存状态不常驻显示，保存失败时在正文卡内提示。</p>
+<p><strong>布局。</strong>打开应用默认落在今天。左侧栏可折叠为图标栏；主区顶部是日期和日期导航（前一天 / 后一天、日历选择、回今天），同一行右侧是五档心情（无底衬背景）；正文卡头部左侧是「今天」/「补写」，下方是自由文本区，正文下方用分割线隔开任务条目区（任务列表与添加输入都在正文卡内）；正文卡下面是今日计划（待办），铺满整行。保存状态不常驻显示，保存失败时在正文卡内提示。</p>
 
 <table>
   <thead><tr><th style="width:24%">区域</th><th>规则</th></tr></thead>
@@ -364,7 +364,7 @@ textarea:focus,input:focus,button:focus-visible{outline:2px solid var(--accent);
 
 <h3>FR-02 任务提取 <span class="id">P0</span></h3>
 
-<p><strong>本轮状态。</strong>任务条目区已恢复在正文下方、计划区上方，铺满整行：可手动输入任务条目、删除条目；AI 来源条目与正文对不上时标「原文已修改」但保留。「提取任务」按钮仍未接入 AI，等后续 AI 轮次提供。<span class="tag">v0.14</span></p>
+<p><strong>本轮状态。</strong>任务条目区已合并在正文卡内、正文下方，用分割线隔开（不再有独立任务卡）：可手动输入任务条目、删除条目；AI 来源条目与正文对不上时标「原文已修改」但保留。「提取任务」按钮仍未接入 AI，等后续 AI 轮次提供。<span class="tag">v0.15</span></p>
 
 <p><strong>用途。</strong>把正文里「做成了什么」摘出来，成为可被周复盘引用、可被主题线关联的最小单位。</p>
 
@@ -737,6 +737,13 @@ textarea:focus,input:focus,button:focus-visible{outline:2px solid var(--accent);
 <table>
   <thead><tr><th style="width:10%">版本</th><th style="width:16%">日期</th><th>变更</th></tr></thead>
   <tbody>
+    <tr>
+      <td>v0.15</td>
+      <td>2026-12-15</td>
+      <td>
+        心情五档移到日期行右侧（与日期同一行），取消心情选择器的底衬背景；取消独立任务卡，任务列表与添加输入合并进正文卡、放在正文下方，用分割线隔开。
+      </td>
+    </tr>
     <tr>
       <td>v0.14</td>
       <td>2026-12-15</td>
