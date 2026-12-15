@@ -1,18 +1,40 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import {
+  emit as emitTauri,
+  listen,
+  type UnlistenFn,
+} from "@tauri-apps/api/event";
 import { getEntry, getLogicalDate, saveEntry } from "./api/entries";
-import { ping } from "./api/ping";
-import { getSettings, setSettings } from "./api/settings";
+import {
+  addPlanItem,
+  deletePlanItem,
+  getPlan,
+  setPlanItemDone,
+  type PlanItem,
+} from "./api/plan";
+import { getAutostartEnabled, setAutostartEnabled } from "./api/autostart";
+import { hideMainWindow, quitApp } from "./api/appWindow";
+import {
+  getCloseAction,
+  getSettings,
+  setCloseAction,
+  setSettings,
+  type CloseAction,
+} from "./api/settings";
+import { getStickyNote, openMainWindow, setStickyNote } from "./api/sticky";
+import DatePicker from "./components/DatePicker.vue";
+import MoodFace from "./components/MoodFace.vue";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { shiftDate } from "./lib/date";
 import {
-  resolveInitialTheme,
   resolveTheme,
+  resolveThemePreference,
   THEME_KEY,
   type Theme,
+  type ThemePreference,
 } from "./lib/theme";
 
-type PingState = "checking" | "ok" | "error";
 type LoadState = "loading" | "ready" | "error";
 type SaveState = "idle" | "pending" | "saving" | "saved" | "error";
 type EntrySnapshot = {
@@ -26,12 +48,19 @@ type EntrySnapshot = {
 const weekdays = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
 const moods = ["很低", "偏低", "一般", "不错", "很好"] as const;
 
-const theme = ref<Theme>(
-  resolveTheme(
-    localStorage.getItem(THEME_KEY),
-    window.matchMedia("(prefers-color-scheme: dark)").matches,
-  ),
+const SIDEBAR_KEY = "tidelog-sidebar-collapsed";
+const THEME_OPTIONS: Array<{ value: ThemePreference; label: string }> = [
+  { value: "system", label: "跟随系统" },
+  { value: "light", label: "浅色" },
+  { value: "dark", label: "暗色" },
+];
+
+const darkQuery = window.matchMedia("(prefers-color-scheme: dark)");
+const legacyTheme = localStorage.getItem(THEME_KEY);
+const themePreference = ref<ThemePreference>(
+  resolveThemePreference(null, legacyTheme),
 );
+const theme = ref<Theme>(resolveTheme(themePreference.value, darkQuery.matches));
 const dateKey = ref("");
 const todayKey = ref("");
 const dateLabel = ref("—");
@@ -41,18 +70,29 @@ const isRest = ref(false);
 const mood = ref<number | null>(null);
 const bodyText = ref("");
 const planText = ref("");
-const taskCount = ref(0);
+const planItems = ref<PlanItem[]>([]);
+const planInput = ref("");
+const planError = ref("");
+const planAdding = ref(false);
+const view = ref<"today" | "settings">("today");
+const collapsed = ref(localStorage.getItem(SIDEBAR_KEY) === "1");
 const bodyEl = ref<HTMLElement | null>(null);
-const planEl = ref<HTMLElement | null>(null);
+const planInputEl = ref<HTMLInputElement | null>(null);
 const loadState = ref<LoadState>("loading");
 const saveState = ref<SaveState>("idle");
 const loadError = ref("");
 const saveError = ref("");
 const closeError = ref("");
-const pingState = ref<PingState>("checking");
-const pingText = ref("连接中");
-const pingTitle = ref("正在检查 Rust 通道");
 const themeError = ref("");
+const stickyEnabled = ref(false);
+const stickyBusy = ref(false);
+const stickyError = ref("");
+const autostartEnabled = ref(false);
+const autostartBusy = ref(false);
+const autostartError = ref("");
+const closeAction = ref<CloseAction>("tray");
+const closeActionBusy = ref(false);
+const closeActionError = ref("");
 const dateBusy = ref(false);
 const clockHour = ref(new Date().getHours());
 
@@ -65,17 +105,22 @@ let loadToken = 0;
 let themeTouched = false;
 let closeInFlight = false;
 let unlistenClose: (() => void) | null = null;
+let unlistenSticky: UnlistenFn | null = null;
+let unlistenPlanUpdate: UnlistenFn | null = null;
+let unlistenTrayExit: UnlistenFn | null = null;
 let clockTimer: number | null = null;
 let lastCalendarDay = new Date().toDateString();
 
 const isToday = computed(
   () => !dateKey.value || dateKey.value === todayKey.value,
 );
-const entryLabel = computed(() => (isToday.value ? "今天" : "补写"));
 const dateMeta = computed(() =>
   [dateYear.value, weekday.value].filter(Boolean).join(" · "),
 );
-const restLabel = computed(() => (isToday.value ? "今天休息" : "这天休息"));
+const restLabel = computed(() => (isRest.value ? "休息日" : "工作日"));
+const canPlanEdit = computed(
+  () => loadState.value === "ready" && !dateBusy.value,
+);
 const canGoNext = computed(
   () => !!dateKey.value && dateKey.value < todayKey.value,
 );
@@ -84,14 +129,6 @@ const canNavigate = computed(
 );
 const showLateHint = computed(
   () => clockHour.value < 4 && isToday.value && !!dateKey.value,
-);
-
-const themeTitle = computed(() =>
-  themeError.value
-    ? `主题设置异常：${themeError.value}`
-    : theme.value === "dark"
-      ? "切换到浅色"
-      : "切换到暗色",
 );
 
 const saveLabel = computed(() => {
@@ -136,9 +173,10 @@ function errorMessage(error: unknown): string {
 function applyTheme(next: Theme) {
   theme.value = next;
   document.documentElement.dataset.theme = next;
+  void emitTauri("theme-changed", { theme: next }).catch(() => undefined);
 }
 
-async function persistTheme(next: Theme): Promise<boolean> {
+async function persistTheme(next: ThemePreference): Promise<boolean> {
   try {
     await setSettings({ theme: next });
     localStorage.removeItem(THEME_KEY);
@@ -150,34 +188,40 @@ async function persistTheme(next: Theme): Promise<boolean> {
   }
 }
 
-function toggleTheme() {
+function setThemePreference(next: ThemePreference) {
   themeTouched = true;
-  const next = theme.value === "dark" ? "light" : "dark";
-  applyTheme(next);
+  themePreference.value = next;
+  applyTheme(resolveTheme(next, darkQuery.matches));
   void persistTheme(next);
+}
+
+function handleSystemThemeChange() {
+  if (themePreference.value === "system") {
+    applyTheme(darkQuery.matches ? "dark" : "light");
+  }
 }
 
 async function loadThemeSettings() {
   try {
     const settings = await getSettings();
     if (themeTouched) {
-      await persistTheme(theme.value);
-      return;
-    }
-    if (settings.theme === "light" || settings.theme === "dark") {
-      applyTheme(settings.theme);
-      localStorage.removeItem(THEME_KEY);
-      themeError.value = "";
+      await persistTheme(themePreference.value);
       return;
     }
 
-    const next = resolveInitialTheme(
+    const preference = resolveThemePreference(
       settings.theme,
       localStorage.getItem(THEME_KEY),
-      window.matchMedia("(prefers-color-scheme: dark)").matches,
     );
-    applyTheme(next);
-    await persistTheme(next);
+    themePreference.value = preference;
+    applyTheme(resolveTheme(preference, darkQuery.matches));
+    localStorage.removeItem(THEME_KEY);
+
+    if (settings.theme !== preference) {
+      await persistTheme(preference);
+    } else {
+      themeError.value = "";
+    }
   } catch (error) {
     themeError.value = errorMessage(error);
   }
@@ -201,10 +245,11 @@ async function loadDate(date: string) {
     planText.value = entry?.plan ?? "";
     isRest.value = entry?.isRest ?? false;
     mood.value = entry?.mood ? entry.mood - 1 : null;
-    taskCount.value = entry?.tasks.length ?? 0;
     if (bodyEl.value) bodyEl.value.innerText = bodyText.value;
-    if (planEl.value) planEl.value.innerText = planText.value;
 
+    planInput.value = "";
+    planError.value = "";
+    planItems.value = [];
     dirty = false;
     pendingSave = null;
     if (saveTimer !== null) {
@@ -213,6 +258,15 @@ async function loadDate(date: string) {
     }
     loadState.value = "ready";
     saveState.value = "saved";
+
+    try {
+      const items = await getPlan(date);
+      if (token !== loadToken) return;
+      planItems.value = items;
+    } catch (error) {
+      if (token !== loadToken) return;
+      planError.value = `计划读取失败：${errorMessage(error)}`;
+    }
   } catch (error) {
     if (token !== loadToken) return;
     loadState.value = "error";
@@ -349,17 +403,10 @@ function goNext() {
   void switchDate(shiftDate(dateKey.value, 1));
 }
 
-function onDatePicked(event: Event) {
-  const input = event.target as HTMLInputElement;
-  const value = input.value;
+function onDateSelected(value: string) {
   if (!value) return;
-  if (todayKey.value && value > todayKey.value) {
-    input.value = dateKey.value;
-    return;
-  }
-  void switchDate(value).then((ok) => {
-    if (!ok) input.value = dateKey.value;
-  });
+  if (todayKey.value && value > todayKey.value) return;
+  void switchDate(value);
 }
 
 async function returnToday() {
@@ -380,9 +427,223 @@ function onBodyInput(event: Event) {
   scheduleSave();
 }
 
-function onPlanInput(event: Event) {
-  planText.value = (event.target as HTMLElement).innerText;
-  scheduleSave();
+function toggleSidebar() {
+  collapsed.value = !collapsed.value;
+  localStorage.setItem(SIDEBAR_KEY, collapsed.value ? "1" : "0");
+}
+
+function goToday() {
+  view.value = "today";
+  void returnToday();
+}
+
+function focusEntry() {
+  if (loadState.value !== "ready" || dateBusy.value) return;
+  const el = bodyEl.value;
+  if (!el) return;
+  el.focus();
+  const range = document.createRange();
+  range.selectNodeContents(el);
+  range.collapse(false);
+  const selection = window.getSelection();
+  selection?.removeAllRanges();
+  selection?.addRange(range);
+}
+
+function focusPlanInput() {
+  if (!canPlanEdit.value) return;
+  planInputEl.value?.focus();
+}
+
+async function submitPlanItem() {
+  const text = planInput.value.trim();
+  if (!text) {
+    planInputEl.value?.focus();
+    return;
+  }
+  if (!canPlanEdit.value || planAdding.value) return;
+  const date = dateKey.value;
+  planAdding.value = true;
+  planError.value = "";
+  try {
+    const item = await addPlanItem(date, text);
+    if (!planItems.value.some((entry) => entry.id === item.id)) {
+      planItems.value = [...planItems.value, item];
+    }
+    notifyPlanUpdated(date);
+    planInput.value = "";
+  } catch (error) {
+    planError.value = `计划保存失败：${errorMessage(error)}`;
+  } finally {
+    planAdding.value = false;
+    planInputEl.value?.focus();
+  }
+}
+
+function onPlanKeydown(event: KeyboardEvent) {
+  if (event.isComposing) return;
+  if (event.key !== "Enter") return;
+  event.preventDefault();
+  void submitPlanItem();
+}
+
+async function togglePlanItem(item: PlanItem) {
+  if (dateBusy.value) return;
+  planError.value = "";
+  try {
+    const updated = await setPlanItemDone(item.id, !item.done);
+    planItems.value = planItems.value.map((entry) =>
+      entry.id === updated.id ? updated : entry,
+    );
+    notifyPlanUpdated(item.date);
+  } catch (error) {
+    planError.value = `计划保存失败：${errorMessage(error)}`;
+  }
+}
+
+async function removePlanItem(item: PlanItem) {
+  if (dateBusy.value) return;
+  planError.value = "";
+  try {
+    await deletePlanItem(item.id);
+    planItems.value = planItems.value.filter((entry) => entry.id !== item.id);
+    notifyPlanUpdated(item.date);
+  } catch (error) {
+    planError.value = `计划保存失败：${errorMessage(error)}`;
+  }
+}
+
+function notifyPlanUpdated(date: string) {
+  if (!date) return;
+  void emitTauri("plan-updated", { date, source: "main" }).catch(
+    () => undefined,
+  );
+}
+
+async function reloadPlanFromSticky(date: string) {
+  if (
+    date !== dateKey.value ||
+    loadState.value !== "ready" ||
+    dateBusy.value
+  ) {
+    return;
+  }
+  try {
+    planItems.value = await getPlan(date);
+  } catch (error) {
+    planError.value = `计划读取失败：${errorMessage(error)}`;
+  }
+}
+
+async function setupStickySync() {
+  try {
+    const state = await getStickyNote();
+    stickyEnabled.value = state.enabled;
+  } catch (error) {
+    stickyError.value = `任务便签读取失败：${errorMessage(error)}`;
+  }
+
+  try {
+    unlistenSticky = await listen<{ enabled: boolean }>(
+      "sticky-changed",
+      (event) => {
+        stickyEnabled.value = event.payload.enabled;
+        stickyError.value = "";
+      },
+    );
+    unlistenPlanUpdate = await listen<{ date: string; source: string }>(
+      "plan-updated",
+      (event) => {
+        if (event.payload.source === "main") return;
+        void reloadPlanFromSticky(event.payload.date);
+      },
+    );
+  } catch (error) {
+    stickyError.value = `任务便签监听失败：${errorMessage(error)}`;
+  }
+}
+
+async function toggleStickyNote() {
+  if (stickyBusy.value) return;
+  const next = !stickyEnabled.value;
+  stickyBusy.value = true;
+  stickyError.value = "";
+  try {
+    const state = await setStickyNote(next);
+    stickyEnabled.value = state.enabled;
+  } catch (error) {
+    stickyError.value = `任务便签保存失败：${errorMessage(error)}`;
+  } finally {
+    stickyBusy.value = false;
+  }
+}
+
+async function loadAutostart() {
+  try {
+    autostartEnabled.value = await getAutostartEnabled();
+    autostartError.value = "";
+  } catch (error) {
+    autostartError.value = `开机自启动读取失败：${errorMessage(error)}`;
+  }
+}
+
+async function toggleAutostart() {
+  if (autostartBusy.value) return;
+  const next = !autostartEnabled.value;
+  autostartBusy.value = true;
+  autostartError.value = "";
+  try {
+    autostartEnabled.value = await setAutostartEnabled(next);
+  } catch (error) {
+    autostartError.value = `开机自启动保存失败：${errorMessage(error)}`;
+  } finally {
+    autostartBusy.value = false;
+  }
+}
+
+async function loadCloseAction() {
+  try {
+    closeAction.value = await getCloseAction();
+    closeActionError.value = "";
+  } catch (error) {
+    closeActionError.value = `关闭行为读取失败：${errorMessage(error)}`;
+  }
+}
+
+async function changeCloseAction(next: CloseAction) {
+  if (closeActionBusy.value || closeAction.value === next) return;
+  closeActionBusy.value = true;
+  closeActionError.value = "";
+  try {
+    closeAction.value = await setCloseAction(next);
+  } catch (error) {
+    closeActionError.value = `关闭行为保存失败：${errorMessage(error)}`;
+  } finally {
+    closeActionBusy.value = false;
+  }
+}
+
+async function setupTrayExit() {
+  try {
+    unlistenTrayExit = await listen("tray-exit-requested", async () => {
+      const saved = await flushSave();
+      if (!saved) {
+        try {
+          await openMainWindow();
+        } catch {
+          // 主窗口已显示失败时保留 saveError，下一次操作仍可重试。
+        }
+        return;
+      }
+      try {
+        await quitApp();
+      } catch (error) {
+        closeError.value = `退出失败：${errorMessage(error)}`;
+      }
+    });
+  } catch (error) {
+    closeError.value = `托盘退出监听失败：${errorMessage(error)}`;
+  }
 }
 
 function toggleRest() {
@@ -393,22 +654,6 @@ function toggleRest() {
 function pickMood(index: number) {
   mood.value = mood.value === index ? null : index;
   void flushSave();
-}
-
-async function checkPing() {
-  pingState.value = "checking";
-  pingText.value = "连接中";
-  pingTitle.value = "正在检查 Rust 通道";
-  try {
-    const result = await ping();
-    pingState.value = "ok";
-    pingText.value = result;
-    pingTitle.value = `Rust 通道返回 ${result}；点击重试`;
-  } catch (error) {
-    pingState.value = "error";
-    pingText.value = "未连接";
-    pingTitle.value = `${errorMessage(error)}；点击重试`;
-  }
 }
 
 function beforeUnload() {
@@ -430,7 +675,12 @@ async function setupCloseGuard() {
         return;
       }
       try {
-        await appWindow.destroy();
+        if (closeAction.value === "exit") {
+          await quitApp();
+        } else {
+          await hideMainWindow();
+          closeInFlight = false;
+        }
       } catch (error) {
         closeInFlight = false;
         closeError.value = errorMessage(error);
@@ -443,9 +693,13 @@ async function setupCloseGuard() {
 
 onMounted(() => {
   document.documentElement.dataset.theme = theme.value;
+  darkQuery.addEventListener("change", handleSystemThemeChange);
   window.addEventListener("beforeunload", beforeUnload);
   void loadThemeSettings();
-  void checkPing();
+  void setupStickySync();
+  void loadAutostart();
+  void loadCloseAction();
+  void setupTrayExit();
   void bootstrapDate();
   void setupCloseGuard();
   lastCalendarDay = new Date().toDateString();
@@ -453,8 +707,12 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  darkQuery.removeEventListener("change", handleSystemThemeChange);
   window.removeEventListener("beforeunload", beforeUnload);
   unlistenClose?.();
+  unlistenSticky?.();
+  unlistenPlanUpdate?.();
+  unlistenTrayExit?.();
   if (saveTimer !== null) window.clearTimeout(saveTimer);
   if (clockTimer !== null) window.clearInterval(clockTimer);
 });
@@ -462,154 +720,121 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="app">
-    <header class="topbar">
-      <div class="brand">
-        <span class="mark">
-          <svg viewBox="0 0 24 24">
-            <path d="M3 13c3-3.2 6-3.2 9 0s6 3.2 9 0" />
-            <path d="M3 8c3-3.2 6-3.2 9 0s6 3.2 9 0" />
-          </svg>
-        </span>
-        <b>Tidelog</b>
-      </div>
-
-      <div class="top-actions">
-        <button
-          id="ping"
-          class="ping"
-          :class="pingState"
-          type="button"
-          :title="pingTitle"
-          aria-label="检查 Rust 通道"
-          @click="checkPing"
-        >
-          <i class="dot"></i><span>{{ pingText }}</span>
-        </button>
-        <span class="local">
-          <svg viewBox="0 0 24 24">
-            <rect x="5" y="10" width="14" height="10" rx="2" />
-            <path d="M8 10V7a4 4 0 0 1 8 0v3" />
-          </svg>
-          仅本机
-        </span>
-        <button
-          id="theme"
-          class="switch"
-          role="switch"
-          type="button"
-          :aria-checked="theme === 'dark'"
-          :title="themeTitle"
-          @click="toggleTheme"
-        >
-          <span class="track"></span><span>暗色</span>
-        </button>
-      </div>
-    </header>
-
-    <div class="shell">
+    <div class="shell" :class="{ collapsed }">
       <aside class="sidebar">
+        <div class="side-head">
+          <button
+            class="icon-button"
+            type="button"
+            :aria-label="collapsed ? '展开侧栏' : '折叠侧栏'"
+            :title="collapsed ? '展开侧栏' : '折叠侧栏'"
+            @click="toggleSidebar"
+          >
+            <svg v-if="collapsed" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M9 6l6 6-6 6" />
+            </svg>
+            <svg v-else viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M15 6l-6 6 6 6" />
+            </svg>
+          </button>
+        </div>
         <nav class="nav" aria-label="主导航">
           <span class="nav-label">记录</span>
           <button
             class="nav-item"
             type="button"
-            :aria-current="isToday ? 'page' : undefined"
+            title="今天"
+            :aria-current="view === 'today' ? 'page' : undefined"
             :disabled="dateBusy"
-            @click="returnToday"
+            @click="goToday"
           >
             <svg viewBox="0 0 24 24">
               <circle cx="12" cy="12" r="4" />
               <path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
             </svg>
-            今天
+            <span class="nav-text">今天</span>
           </button>
           <button class="nav-item" type="button" disabled title="后续轮次">
             <svg viewBox="0 0 24 24">
               <rect x="3" y="5" width="18" height="16" rx="2" />
               <path d="M8 3v4M16 3v4M3 10h18" />
             </svg>
-            本周
+            <span class="nav-text">本周</span>
           </button>
           <button class="nav-item" type="button" disabled title="后续轮次">
             <svg viewBox="0 0 24 24">
               <path d="M10 13a5 5 0 0 0 7.5.5l2-2a5 5 0 0 0-7-7l-1.2 1.2" />
               <path d="M14 11a5 5 0 0 0-7.5-.5l-2 2a5 5 0 0 0 7 7l1.2-1.2" />
             </svg>
-            线
+            <span class="nav-text">线</span>
           </button>
-          <button class="nav-item" type="button" disabled title="后续轮次">
+          <button
+            class="nav-item"
+            type="button"
+            title="设置"
+            :aria-current="view === 'settings' ? 'page' : undefined"
+            @click="view = 'settings'"
+          >
             <svg viewBox="0 0 24 24">
               <circle cx="12" cy="12" r="3" />
               <path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.6V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.6 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.6-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.6-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.6V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.6 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.6 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" />
             </svg>
-            设置
+            <span class="nav-text">设置</span>
           </button>
         </nav>
-
-        <div class="side-note">
-          <div class="row">
-            <svg viewBox="0 0 24 24">
-              <rect x="5" y="10" width="14" height="10" rx="2" />
-              <path d="M8 10V7a4 4 0 0 1 8 0v3" />
-            </svg>
-            数据只在本机
-          </div>
-          <p>没有账号，也不上传。记录保存在本机数据库。</p>
-          <p>界面字体：OPPO Sans 4.0（OPPO）</p>
-        </div>
       </aside>
 
       <main class="content">
-        <div class="page">
+        <div v-if="view === 'today'" class="page">
           <div class="day-row">
             <div class="day">
               <button
-                class="date-arrow"
+                class="icon-button"
                 type="button"
                 aria-label="前一天"
                 title="前一天"
                 :disabled="!canNavigate"
                 @click="goPrevious"
               >
-                ‹
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M15 6l-6 6 6 6" />
+                </svg>
               </button>
               <div class="day-heading">
                 <h1>{{ dateLabel }}</h1>
                 <span class="wd">{{ dateMeta }}</span>
-                <span v-if="!isToday && !!dateKey" class="backfill-badge">补写</span>
               </div>
               <button
-                class="date-arrow"
+                class="icon-button"
                 type="button"
                 aria-label="后一天"
                 title="后一天"
                 :disabled="!canNavigate || !canGoNext"
                 @click="goNext"
               >
-                ›
-              </button>
-              <label class="date-pick" title="选择日期">
                 <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <rect x="3" y="5" width="18" height="16" rx="2" />
-                  <path d="M8 3v4M16 3v4M3 10h18" />
+                  <path d="M9 6l6 6-6 6" />
                 </svg>
-                <input
-                  type="date"
-                  :value="dateKey"
-                  :max="todayKey"
-                  :disabled="!dateKey || dateBusy"
-                  aria-label="选择日期"
-                  @change="onDatePicked"
-                />
-              </label>
+              </button>
+              <DatePicker
+                :value="dateKey"
+                :max="todayKey"
+                :disabled="!dateKey || dateBusy"
+                @select="onDateSelected"
+              />
               <button
                 v-if="!isToday && !!dateKey"
-                class="today-button"
+                class="icon-button"
                 type="button"
+                aria-label="回到今天"
+                title="回到今天"
                 :disabled="dateBusy"
                 @click="returnToday"
               >
-                回今天
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M9 14l-4-4 4-4" />
+                  <path d="M5 10h9a5 5 0 0 1 0 10h-3" />
+                </svg>
               </button>
             </div>
             <div class="day-actions">
@@ -620,11 +845,11 @@ onBeforeUnmount(() => {
                 type="button"
                 :aria-checked="isRest"
                 :disabled="loadState !== 'ready' || dateBusy"
-                :title="loadState === 'ready' ? '切换休息日' : '正在读取记录'"
+                :title="loadState === 'ready' ? '切换工作日 / 休息日' : '正在读取记录'"
                 @click="toggleRest"
               >
                 <span class="track"></span>
-                <span>{{ isRest ? "休息日" : restLabel }}</span>
+                <span>{{ restLabel }}</span>
               </button>
             </div>
           </div>
@@ -642,35 +867,96 @@ onBeforeUnmount(() => {
           </p>
 
           <section class="card entry">
-            <div class="card-head">
-              <span class="label">{{ entryLabel }}</span>
+            <div class="card-head entry-head" @click="focusEntry">
+              <span v-if="isToday" class="label">今天</span>
+              <span v-else-if="dateKey" class="backfill-badge">补写</span>
               <span class="save-state" :class="saveState" :title="saveError">
                 {{ saveLabel }}
               </span>
             </div>
-            <div
-              ref="bodyEl"
-              class="body"
-              :class="{ rest: isRest }"
-              :contenteditable="loadState === 'ready' && !dateBusy"
-              spellcheck="false"
-              role="textbox"
-              aria-multiline="true"
-              aria-label="记录正文"
-              @input="onBodyInput"
-              @blur="flushSave"
-            ></div>
+            <div class="entry-field">
+              <div
+                ref="bodyEl"
+                class="body"
+                :class="{ rest: isRest }"
+                :contenteditable="loadState === 'ready' && !dateBusy"
+                spellcheck="false"
+                role="textbox"
+                aria-multiline="true"
+                aria-label="记录正文"
+                @input="onBodyInput"
+                @blur="flushSave"
+              ></div>
+            </div>
             <p v-if="saveState === 'error'" class="save-error" role="status">
               保存失败：{{ saveError }}。继续编辑会再次尝试保存。
             </p>
-            <div class="entry-foot">
-              <button class="btn" type="button" disabled title="任务提取在后续轮次">
-                提取任务
-              </button>
-            </div>
           </section>
 
           <div class="grid">
+            <section class="card plan-card">
+              <div class="card-head" @click="focusPlanInput"><span class="label">计划</span></div>
+              <div class="plan-list" role="list">
+                <div
+                  v-for="item in planItems"
+                  :key="item.id"
+                  class="plan-item"
+                  :class="{ done: item.done, carried: item.carried }"
+                  role="listitem"
+                >
+                  <button
+                    class="plan-check"
+                    type="button"
+                    role="checkbox"
+                    :aria-checked="item.done"
+                    :aria-label="item.text"
+                    :disabled="!canPlanEdit"
+                    @click="togglePlanItem(item)"
+                  >
+                    <svg v-if="item.done" viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M5 12l4 4 10-10" />
+                    </svg>
+                  </button>
+                  <span class="plan-text">{{ item.text }}</span>
+                  <button
+                    class="plan-del"
+                    type="button"
+                    aria-label="删除任务"
+                    :disabled="!canPlanEdit"
+                    @click="removePlanItem(item)"
+                  >
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M6 6l12 12M18 6L6 18" />
+                    </svg>
+                  </button>
+                </div>
+              </div>
+              <div class="plan-add">
+                <button
+                  class="plan-add-icon"
+                  type="button"
+                  aria-label="添加计划"
+                  :disabled="!canPlanEdit || planAdding"
+                  @click="submitPlanItem"
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M12 5v14M5 12h14" />
+                  </svg>
+                </button>
+                <input
+                  ref="planInputEl"
+                  v-model="planInput"
+                  class="plan-input"
+                  type="text"
+                  maxlength="140"
+                  placeholder="添加今天的任务"
+                  :disabled="!canPlanEdit"
+                  @keydown="onPlanKeydown"
+                />
+              </div>
+              <p v-if="planError" class="plan-error" role="status">{{ planError }}</p>
+            </section>
+
             <section class="card mood-card">
               <div class="card-head"><span class="label">心情</span></div>
               <div class="mood" role="radiogroup" aria-label="今天的心情">
@@ -680,36 +966,137 @@ onBeforeUnmount(() => {
                   type="button"
                   role="radio"
                   :aria-checked="mood === index"
+                  :aria-label="item"
+                  :title="item"
                   :disabled="loadState !== 'ready' || dateBusy"
                   @click="pickMood(index)"
                 >
-                  {{ item }}
+                  <MoodFace :level="index" />
                 </button>
               </div>
             </section>
-
-            <section class="card plan-card">
-              <div class="card-head"><span class="label">计划</span></div>
-              <div
-                ref="planEl"
-                class="plan"
-                :contenteditable="loadState === 'ready' && !dateBusy"
-                spellcheck="false"
-                role="textbox"
-                aria-multiline="true"
-                aria-label="明天的计划"
-                data-placeholder="明天想干点什么（可空）"
-                @input="onPlanInput"
-                @blur="flushSave"
-              ></div>
-            </section>
-
-            <section class="card tasks-card">
-              <div class="card-head">
-                <span class="label">任务条目</span><span class="count">{{ taskCount }} 条</span>
-              </div>
-            </section>
           </div>
+        </div>
+
+        <div v-else class="page settings-page">
+          <div class="day-row">
+            <div class="day">
+              <h1>设置</h1>
+            </div>
+          </div>
+          <section class="card settings-card">
+            <div class="card-head"><span class="label">外观</span></div>
+            <div class="settings-row">
+              <div class="settings-copy">
+                <span class="settings-name">主题</span>
+                <span class="settings-hint">
+                  跟随系统会随 Windows 明暗变化；选择浅色或暗色后固定。
+                </span>
+              </div>
+              <div class="theme-seg" role="radiogroup" aria-label="主题">
+                <button
+                  v-for="option in THEME_OPTIONS"
+                  :key="option.value"
+                  type="button"
+                  role="radio"
+                  :aria-checked="themePreference === option.value"
+                  @click="setThemePreference(option.value)"
+                >
+                  {{ option.label }}
+                </button>
+              </div>
+            </div>
+            <p v-if="themeError" class="settings-error" role="status">
+              主题保存失败：{{ themeError }}
+            </p>
+          </section>
+
+          <section class="card settings-card sticky-settings">
+            <div class="card-head"><span class="label">任务便签</span></div>
+            <div class="settings-row">
+              <div class="settings-copy">
+                <span class="settings-name">显示任务便签</span>
+                <span class="settings-hint">
+                  主窗口最小化时显示 TideLog 标签，主窗口打开时自动隐藏；悬停展开，靠边移开自动收起。关闭请用这个开关。
+                </span>
+              </div>
+              <button
+                class="switch"
+                role="switch"
+                type="button"
+                :aria-checked="stickyEnabled"
+                :disabled="stickyBusy"
+                @click="toggleStickyNote"
+              >
+                <span class="track"></span>
+                <span>{{ stickyEnabled ? "已开启" : "已关闭" }}</span>
+              </button>
+            </div>
+            <p v-if="stickyError" class="settings-error" role="status">
+              {{ stickyError }}
+            </p>
+          </section>
+
+          <section class="card settings-card startup-settings">
+            <div class="card-head"><span class="label">启动与托盘</span></div>
+            <div class="settings-row">
+              <div class="settings-copy">
+                <span class="settings-name">开机自启动</span>
+                <span class="settings-hint">
+                  登录 Windows 后自动启动 Tidelog，并隐藏到托盘。
+                </span>
+              </div>
+              <button
+                class="switch"
+                role="switch"
+                type="button"
+                :aria-checked="autostartEnabled"
+                :disabled="autostartBusy"
+                @click="toggleAutostart"
+              >
+                <span class="track"></span>
+                <span>{{ autostartEnabled ? "已开启" : "已关闭" }}</span>
+              </button>
+            </div>
+            <div class="settings-row">
+              <div class="settings-copy">
+                <span class="settings-name">关闭主窗口时</span>
+                <span class="settings-hint">
+                  隐藏到托盘后可从托盘图标重新打开；退出应用会同时关闭任务便签。
+                </span>
+              </div>
+              <div
+                class="theme-seg"
+                role="radiogroup"
+                aria-label="关闭主窗口时"
+              >
+                <button
+                  type="button"
+                  role="radio"
+                  :aria-checked="closeAction === 'tray'"
+                  :disabled="closeActionBusy"
+                  @click="changeCloseAction('tray')"
+                >
+                  隐藏到托盘
+                </button>
+                <button
+                  type="button"
+                  role="radio"
+                  :aria-checked="closeAction === 'exit'"
+                  :disabled="closeActionBusy"
+                  @click="changeCloseAction('exit')"
+                >
+                  退出应用
+                </button>
+              </div>
+            </div>
+            <p v-if="autostartError" class="settings-error" role="status">
+              {{ autostartError }}
+            </p>
+            <p v-if="closeActionError" class="settings-error" role="status">
+              {{ closeActionError }}
+            </p>
+          </section>
         </div>
       </main>
     </div>
@@ -726,105 +1113,6 @@ onBeforeUnmount(() => {
   color: var(--ink);
 }
 
-.topbar {
-  height: 46px;
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 0 14px;
-  background: var(--chrome);
-  border-bottom: 1px solid var(--line);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45);
-}
-html[data-theme="dark"] .topbar {
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
-}
-
-.brand {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  font-family: var(--font-display);
-  font-size: 14px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-}
-.mark {
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
-  display: grid;
-  place-items: center;
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-.mark svg {
-  width: 18px;
-  height: 18px;
-  stroke: currentColor;
-  fill: none;
-  stroke-width: 1.8;
-  stroke-linecap: round;
-}
-
-.top-actions {
-  margin-left: auto;
-  display: flex;
-  align-items: center;
-  gap: 14px;
-}
-
-.ping {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 24px;
-  padding: 0 9px;
-  border: 1px solid var(--line-soft);
-  border-radius: 999px;
-  background: var(--card);
-  color: var(--muted);
-  font-size: 12px;
-  cursor: pointer;
-  transition: border-color 0.14s, color 0.14s;
-}
-.ping:hover {
-  color: var(--ink);
-  border-color: var(--line);
-}
-.ping .dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--muted);
-}
-.ping.ok .dot { background: var(--accent); }
-.ping.checking .dot { background: #b7791f; }
-.ping.error .dot { background: #b42318; }
-html[data-theme="dark"] .ping.checking .dot { background: #f0c36a; }
-html[data-theme="dark"] .ping.error .dot { background: #ff8a80; }
-
-.local {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 24px;
-  padding: 0 9px;
-  border-radius: 999px;
-  background: var(--card);
-  border: 1px solid var(--line-soft);
-  color: var(--muted);
-  font-size: 12px;
-}
-.local svg {
-  width: 13px;
-  height: 13px;
-  stroke: currentColor;
-  fill: none;
-  stroke-width: 1.7;
-}
-
 .switch {
   display: inline-flex;
   align-items: center;
@@ -834,7 +1122,7 @@ html[data-theme="dark"] .ping.error .dot { background: #ff8a80; }
   padding: 0;
   cursor: pointer;
   user-select: none;
-  font-size: 13px;
+  font-size: 16px;
   color: var(--muted);
   white-space: nowrap;
 }
@@ -855,6 +1143,7 @@ html[data-theme="dark"] .ping.error .dot { background: #ff8a80; }
   left: 2px;
   width: 14px;
   height: 14px;
+  box-sizing: border-box;
   border-radius: 50%;
   background: var(--card);
   border: 1px solid var(--line-soft);
@@ -878,11 +1167,15 @@ html[data-theme="dark"] .ping.error .dot { background: #ff8a80; }
   min-height: 0;
   display: grid;
   grid-template-columns: var(--side-width) 1fr;
+  transition: grid-template-columns 0.18s var(--ease);
+}
+.shell.collapsed {
+  grid-template-columns: 64px 1fr;
 }
 
 .sidebar {
   min-height: 0;
-  padding: 18px 14px 16px;
+  padding: 12px 12px 16px;
   background: var(--sidebar);
   -webkit-backdrop-filter: blur(20px);
   backdrop-filter: blur(20px);
@@ -896,7 +1189,7 @@ html[data-theme="dark"] .ping.error .dot { background: #ff8a80; }
   gap: 3px;
 }
 .nav-label {
-  font-size: 12px;
+  font-size: var(--text-small);
   color: var(--muted);
   padding: 6px 10px;
   font-weight: 500;
@@ -905,13 +1198,13 @@ html[data-theme="dark"] .ping.error .dot { background: #ff8a80; }
   display: flex;
   align-items: center;
   gap: 10px;
-  height: 37px;
+  height: 40px;
   padding: 0 11px;
   border: 0;
   border-radius: var(--r-sm);
   background: none;
   color: var(--muted);
-  font-size: 14px;
+  font-size: var(--text-small);
   text-align: left;
   cursor: pointer;
   transition: background-color 0.14s var(--ease), color 0.14s var(--ease);
@@ -938,33 +1231,20 @@ html[data-theme="dark"] .ping.error .dot { background: #ff8a80; }
 .nav-item[aria-current="page"] svg { color: var(--accent); }
 .nav-item:disabled { opacity: 0.55; cursor: not-allowed; }
 
-.side-note {
-  margin-top: auto;
-  padding: 12px;
-  background: var(--card);
-  border: 1px solid var(--line-soft);
-  border-radius: var(--r-md);
-  box-shadow: var(--shadow-card);
-}
-.side-note .row {
+.side-head {
   display: flex;
-  align-items: center;
-  gap: 7px;
-  font-size: 12px;
-  font-weight: 500;
+  justify-content: flex-end;
+  margin-bottom: 6px;
 }
-.side-note svg {
-  width: 14px;
-  height: 14px;
-  stroke: var(--accent);
-  fill: none;
-  stroke-width: 1.7;
-}
-.side-note p {
-  margin: 5px 0 0;
-  font-size: 12px;
-  color: var(--muted);
-  line-height: 1.55;
+.shell.collapsed .side-head { justify-content: center; }
+.shell.collapsed .sidebar { padding-left: 10px; padding-right: 10px; }
+.shell.collapsed .nav-label { display: none; }
+.shell.collapsed .nav-text { display: none; }
+.shell.collapsed .nav-item {
+  width: 44px;
+  padding: 0;
+  margin: 0 auto;
+  justify-content: center;
 }
 
 .content {
@@ -973,7 +1253,7 @@ html[data-theme="dark"] .ping.error .dot { background: #ff8a80; }
   overflow: auto;
   scrollbar-gutter: stable;
   background: var(--content);
-  padding: 30px 38px 54px;
+  padding: 32px 40px 60px;
   transition: background-color 0.18s ease;
 }
 .content::-webkit-scrollbar { width: 10px; }
@@ -990,7 +1270,7 @@ html[data-theme="dark"] .ping.error .dot { background: #ff8a80; }
 .day-row {
   display: flex;
   align-items: center;
-  gap: 18px;
+  gap: 16px;
   margin-bottom: 20px;
 }
 .day {
@@ -1017,82 +1297,18 @@ html[data-theme="dark"] .ping.error .dot { background: #ff8a80; }
   white-space: nowrap;
 }
 .wd {
-  font-size: 13.5px;
+  font-size: var(--text-meta);
   color: var(--muted);
   font-weight: 500;
   white-space: nowrap;
 }
-.date-arrow,
-.date-pick,
-.today-button {
-  height: 30px;
-  border: 1px solid var(--line-soft);
-  border-radius: 9px;
-  background: var(--card);
-  color: var(--muted);
-  display: grid;
-  place-items: center;
-  cursor: pointer;
-  transition: color 0.14s var(--ease), border-color 0.14s var(--ease);
-}
-.date-arrow {
-  width: 30px;
-  padding: 0;
-  font-size: 19px;
-  line-height: 1;
-  flex: none;
-}
-.date-pick {
-  width: 30px;
-  position: relative;
-  flex: none;
-}
-.date-pick svg {
-  width: 16px;
-  height: 16px;
-  stroke: currentColor;
-  fill: none;
-  stroke-width: 1.7;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-.date-pick input {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  opacity: 0;
-  border: 0;
-  padding: 0;
-  cursor: pointer;
-}
-.date-arrow:hover:not(:disabled),
-.date-pick:hover,
-.today-button:hover:not(:disabled) {
-  color: var(--ink);
-  border-color: var(--line);
-}
-.date-arrow:disabled,
-.today-button:disabled {
-  opacity: 0.35;
-  cursor: not-allowed;
-}
-.date-pick:focus-within {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-.today-button {
-  padding: 0 10px;
-  font-size: 12px;
-  white-space: nowrap;
-}
 .backfill-badge {
-  font-size: 12px;
+  font-size: var(--text-small);
   font-weight: 500;
   color: var(--accent);
   background: var(--accent-soft);
   border-radius: 999px;
-  padding: 2px 8px;
+  padding: 3px 10px;
   white-space: nowrap;
 }
 .day-actions {
@@ -1108,13 +1324,13 @@ html[data-theme="dark"] .ping.error .dot { background: #ff8a80; }
   border-radius: var(--r-sm);
   background: var(--accent-softer);
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--text-small);
   line-height: 1.6;
 }
 
 .load-error {
   margin: -6px 0 16px;
-  font-size: 12px;
+  font-size: var(--text-small);
   color: #b42318;
 }
 html[data-theme="dark"] .load-error { color: #ff8a80; }
@@ -1127,7 +1343,7 @@ html[data-theme="dark"] .load-error { color: #ff8a80; }
   transition: background-color 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
 }
 .label {
-  font-size: 12px;
+  font-size: var(--text-small);
   font-weight: 500;
   color: var(--muted);
   letter-spacing: 0.02em;
@@ -1136,34 +1352,35 @@ html[data-theme="dark"] .load-error { color: #ff8a80; }
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-bottom: 10px;
-}
-.card-head .count {
-  margin-left: auto;
-  font-family: var(--font-mono);
-  font-size: 12px;
-  color: var(--muted);
-  background: var(--surface);
-  border-radius: 999px;
-  padding: 2px 7px;
+  margin-bottom: 12px;
 }
 .save-state {
   margin-left: auto;
-  font-size: 12px;
+  font-size: var(--text-small);
   color: var(--muted);
 }
 .save-state.saving { color: var(--accent); }
 .save-state.error { color: #b42318; }
 html[data-theme="dark"] .save-state.error { color: #ff8a80; }
 
-.entry { padding: 22px 24px 18px; }
+.entry { padding: 22px 26px 20px; }
+.entry-head {
+  line-height: 1.6;
+  margin-bottom: 6px;
+  padding-bottom: 20px;
+  border-bottom: 1px solid var(--line-soft);
+  cursor: pointer;
+}
 .entry:focus-within {
   border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
   box-shadow: 0 0 0 3px var(--accent-softer), var(--shadow-card);
 }
+.entry-field {
+  padding-bottom: 0;
+}
 .body {
   margin-top: 2px;
-  min-height: 92px;
+  min-height: 56px;
   outline: none;
   font-size: 17px;
   line-height: 1.9;
@@ -1171,62 +1388,24 @@ html[data-theme="dark"] .save-state.error { color: #ff8a80; }
   transition: color 0.18s ease;
 }
 .body.rest { color: var(--muted); }
-.plan:empty::before {
-  content: attr(data-placeholder);
-  color: var(--muted);
-}
-.entry-foot {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-top: 16px;
-  padding-top: 14px;
-  border-top: 1px solid var(--line-soft);
-}
 .save-error {
   margin: 10px 0 0;
-  font-size: 12px;
+  font-size: var(--text-small);
   line-height: 1.6;
   color: #b42318;
 }
 html[data-theme="dark"] .save-error { color: #ff8a80; }
-.btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  height: 38px;
-  padding: 0 15px;
-  border: 0;
-  border-radius: var(--r-btn);
-  background: var(--accent);
-  color: var(--accent-ink);
-  font-size: 13.5px;
-  font-weight: 600;
-  cursor: pointer;
-  box-shadow: 0 1px 1px rgba(0, 0, 0, 0.08);
-  transition: transform 0.14s var(--ease), background-color 0.14s var(--ease);
-}
-.btn:disabled {
-  background: var(--surface);
-  color: var(--muted);
-  cursor: not-allowed;
-  box-shadow: none;
-}
-.btn:not(:disabled):hover {
-  background: color-mix(in srgb, var(--accent) 86%, var(--ink));
-  transform: translateY(-1px);
-}
-.btn:not(:disabled):active { transform: translateY(1px) scale(0.985); }
 
 .grid {
   display: grid;
   grid-template-columns: repeat(12, 1fr);
   gap: 16px;
   margin-top: 16px;
+  align-items: start;
 }
-.mood-card { grid-column: span 7; padding: 18px 20px 20px; }
-.plan-card { grid-column: span 5; padding: 18px 20px 20px; }
-.tasks-card { grid-column: span 12; padding: 18px 20px 20px; }
+.plan-card { grid-column: span 7; padding: 18px 22px 16px; }
+.plan-card .card-head { cursor: pointer; }
+.mood-card { grid-column: span 5; padding: 18px 22px 20px; }
 
 .mood {
   display: grid;
@@ -1238,13 +1417,14 @@ html[data-theme="dark"] .save-error { color: #ff8a80; }
   background: var(--surface);
 }
 .mood button {
-  height: 34px;
+  display: grid;
+  place-items: center;
+  height: 40px;
+  padding: 0;
   border: 0;
   border-radius: 9px;
   background: transparent;
   color: var(--muted);
-  font-size: 13px;
-  font-weight: 500;
   cursor: pointer;
   transition: background-color 0.14s var(--ease), color 0.14s var(--ease), box-shadow 0.14s var(--ease);
 }
@@ -1263,81 +1443,227 @@ html[data-theme="dark"] .mood button[aria-checked="true"] {
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
 }
 
-.plan {
-  min-height: 58px;
-  outline: none;
-  font-size: 14.5px;
-  line-height: 1.7;
-  color: var(--muted);
+.plan-list {
+  display: flex;
+  flex-direction: column;
 }
-.plan:focus { color: var(--ink); }
+.plan-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  margin: 0 -8px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--line-soft);
+  border-radius: 8px;
+  transition: background-color 0.12s ease;
+}
+.plan-item:hover {
+  background: color-mix(in srgb, var(--ink) 3%, transparent);
+}
+.plan-item:last-child { border-bottom: 0; }
+.plan-check {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1.5px solid var(--line);
+  border-radius: 6px;
+  background: var(--card);
+  color: var(--accent-ink);
+  cursor: pointer;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+.plan-check:hover:not(:disabled) { border-color: var(--accent); }
+.plan-check[aria-checked="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.plan-check:disabled { cursor: not-allowed; opacity: 0.6; }
+.plan-check svg {
+  width: 12px;
+  height: 12px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.plan-text {
+  flex: 1;
+  min-width: 0;
+  font-size: 16px;
+  line-height: 1.5;
+  color: var(--accent);
+  overflow-wrap: anywhere;
+}
+.plan-item.carried .plan-text { color: var(--ink); }
+.plan-item.done .plan-text {
+  color: var(--muted);
+  text-decoration: line-through;
+  text-decoration-thickness: 1px;
+}
+.plan-del {
+  width: 26px;
+  height: 26px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.12s ease, background-color 0.12s ease, color 0.12s ease;
+}
+.plan-del svg {
+  width: 14px;
+  height: 14px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+}
+.plan-item:hover .plan-del,
+.plan-del:focus-visible { opacity: 1; }
+.plan-del:hover { background: var(--accent-softer); color: var(--ink); }
+.plan-del:disabled { cursor: not-allowed; }
+.plan-add {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line-soft);
+}
+.plan-add-icon {
+  width: 26px;
+  height: 26px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+.plan-add-icon svg {
+  width: 16px;
+  height: 16px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+}
+.plan-add-icon:hover:not(:disabled) {
+  background: var(--accent-softer);
+  color: var(--ink);
+}
+.plan-add-icon:disabled { cursor: not-allowed; opacity: 0.5; }
+.plan-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: none;
+  padding: 6px 0;
+  font: inherit;
+  font-size: 16px;
+  color: var(--ink);
+}
+.plan-input::placeholder { color: var(--muted); }
+.plan-input:disabled { cursor: not-allowed; opacity: 0.6; }
+.plan-error {
+  margin: 8px 0 0;
+  font-size: var(--text-small);
+  line-height: 1.6;
+  color: #b42318;
+}
+html[data-theme="dark"] .plan-error { color: #ff8a80; }
 .plan-card:focus-within {
-  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
-  box-shadow: 0 0 0 3px var(--accent-softer), var(--shadow-card);
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--line));
 }
 
-@media (max-width: 850px) {
-  .mood-card,
-  .plan-card { grid-column: span 12; }
+.settings-page { max-width: 720px; }
+.settings-card { padding: 22px 24px; }
+.sticky-settings { margin-top: 16px; }
+.startup-settings { margin-top: 16px; }
+.startup-settings .settings-row + .settings-row {
+  margin-top: 18px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line-soft);
 }
-@media (max-width: 900px) {
-  .shell { grid-template-columns: 204px 1fr; }
-  .content { padding: 26px 26px 46px; }
-  .day h1 { font-size: 33px; }
+.settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
 }
-@media (max-width: 760px) {
-  .topbar { height: 52px; padding: 0 14px; gap: 8px; }
-  .brand b { font-size: 14px; }
-  .local { display: none; }
-  .shell { display: block; position: relative; }
-  .sidebar {
-    position: fixed;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    z-index: 20;
-    height: 64px;
-    padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
-    flex-direction: row;
-    align-items: center;
-    border-right: 0;
-    border-top: 1px solid var(--line);
-    background: color-mix(in srgb, var(--window) 88%, transparent);
-    -webkit-backdrop-filter: blur(24px);
-    backdrop-filter: blur(24px);
-  }
-  .nav {
-    flex-direction: row;
-    flex: 1;
-    justify-content: space-around;
-    gap: 0;
-  }
-  .nav-label,
-  .side-note { display: none; }
-  .nav-item {
-    height: 52px;
-    flex-direction: column;
-    justify-content: center;
-    gap: 3px;
-    padding: 0 12px;
-    font-size: 11.5px;
-    border-radius: 10px;
-  }
-  .nav-item svg { width: 20px; height: 20px; }
-  .content {
-    height: calc(100dvh - 52px);
-    padding: 20px 18px 92px;
-  }
-  .day-row { flex-wrap: wrap; gap: 12px; }
-  .day h1 { font-size: 31px; }
-  .day-actions { margin-left: 0; width: 100%; padding-bottom: 0; }
-  .entry { padding: 18px 18px 16px; }
-  .body { font-size: 16px; min-height: 80px; }
-  .mood-card,
-  .plan-card,
-  .tasks-card { padding: 16px 16px 18px; }
-  .mood button { height: 38px; font-size: 12.5px; }
+.settings-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
 }
+.settings-name {
+  font-size: 16px;
+  font-weight: 500;
+}
+.settings-hint {
+  font-size: var(--text-small);
+  color: var(--muted);
+  line-height: 1.5;
+}
+.theme-seg {
+  display: inline-flex;
+  flex: none;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--line-soft);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.theme-seg button {
+  padding: 7px 12px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--text-small);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.14s var(--ease), color 0.14s var(--ease),
+    box-shadow 0.14s var(--ease);
+}
+.theme-seg button:hover {
+  color: var(--ink);
+}
+.theme-seg button[aria-checked="true"] {
+  background: var(--card);
+  color: var(--ink);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.1);
+}
+html[data-theme="dark"] .theme-seg button[aria-checked="true"] {
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+}
+.settings-error {
+  margin: 12px 0 0;
+  color: #b42318;
+  font-size: var(--text-small);
+  line-height: 1.6;
+}
+html[data-theme="dark"] .settings-error {
+  color: #ff8a80;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

@@ -1,33 +1,35 @@
 import { describe, expect, it } from "vitest";
-import { resolveInitialTheme, resolveTheme } from "./theme";
+import { resolveTheme, resolveThemePreference } from "./theme";
 
 describe("resolveTheme", () => {
-  it("keeps a saved choice", () => {
+  it("keeps an explicit choice", () => {
     expect(resolveTheme("dark", false)).toBe("dark");
     expect(resolveTheme("light", true)).toBe("light");
   });
 
-  it("follows the system when nothing is saved", () => {
-    expect(resolveTheme(null, true)).toBe("dark");
-    expect(resolveTheme(null, false)).toBe("light");
+  it("resolves system to the current preference", () => {
+    expect(resolveTheme("system", true)).toBe("dark");
+    expect(resolveTheme("system", false)).toBe("light");
   });
 
-  it("ignores an unknown saved value", () => {
+  it("falls back to system for an unknown value", () => {
     expect(resolveTheme("sepia", true)).toBe("dark");
+    expect(resolveTheme(null, false)).toBe("light");
   });
 });
 
-describe("resolveInitialTheme", () => {
+describe("resolveThemePreference", () => {
   it("prefers the value in SQLite", () => {
-    expect(resolveInitialTheme("light", "dark", true)).toBe("light");
+    expect(resolveThemePreference("light", "dark")).toBe("light");
+    expect(resolveThemePreference("system", "dark")).toBe("system");
   });
 
   it("migrates the old localStorage value when the database has none", () => {
-    expect(resolveInitialTheme(null, "dark", false)).toBe("dark");
+    expect(resolveThemePreference(null, "dark")).toBe("dark");
   });
 
-  it("falls back to the system preference", () => {
-    expect(resolveInitialTheme(null, null, true)).toBe("dark");
-    expect(resolveInitialTheme(null, "sepia", false)).toBe("light");
+  it("defaults to system when nothing is stored", () => {
+    expect(resolveThemePreference(null, null)).toBe("system");
+    expect(resolveThemePreference(null, "sepia")).toBe("system");
   });
 });

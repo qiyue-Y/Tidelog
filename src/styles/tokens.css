@@ -47,12 +47,14 @@
   --sidebar: rgba(245, 245, 247, 0.72);
   --accent-soft: color-mix(in srgb, var(--accent) 10%, transparent);
   --accent-softer: color-mix(in srgb, var(--accent) 6%, transparent);
-  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.05);
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.05), 0 12px 32px -28px rgba(0, 0, 0, 0.22);
   --font-ui: "Segoe UI", "OPPO Sans 4.0", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Noto Sans SC", system-ui, sans-serif;
   --font-date: "OPPO Sans 4.0", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
   --font-display: "Urbanist", "OPPO Sans 4.0", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
   --font-text: var(--font-ui);
   --font-mono: "DM Mono", "OPPO Sans 4.0", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  --text-small: 15px;
+  --text-meta: 16.5px;
   --r-lg: 16px;
   --r-md: 12px;
   --r-sm: 9px;
@@ -79,7 +81,7 @@ html[data-theme="dark"] {
   --sidebar: rgba(33, 33, 37, 0.74);
   --accent-soft: color-mix(in srgb, var(--accent) 16%, transparent);
   --accent-softer: color-mix(in srgb, var(--accent) 8%, transparent);
-  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.2);
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.25), 0 12px 32px -28px rgba(0, 0, 0, 0.5);
 }
 
 * {
@@ -103,6 +105,7 @@ body {
   color: var(--ink);
   font-family: var(--font-ui);
   font-size: 15px;
+  font-weight: 450;
   line-height: 1.6;
   transition: background-color 0.18s ease, color 0.18s ease;
 }
@@ -115,6 +118,42 @@ button {
 :focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+}
+
+.icon-button {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  flex: none;
+  transition: background-color 0.14s var(--ease), color 0.14s var(--ease);
+}
+.icon-button svg {
+  width: 18px;
+  height: 18px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.icon-button:hover:not(:disabled) {
+  background: var(--accent-softer);
+  color: var(--ink);
+}
+.icon-button:active:not(:disabled) {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.icon-button:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
 }
 
 ::selection {
