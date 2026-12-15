@@ -2,20 +2,20 @@
 
 给下一次接手这个仓库的 Agent 看的。只写「从代码里读不出来的东西」。
 
-> 最后整理：2026-11-24（字体本地化、日期补写、自动保存快照后）。
+> 最后整理：2026-11-30（任务便签置顶浮窗后）。
 
 ## 这是什么
 
 个人日记 + 周复盘桌面应用。单用户、无账号、数据只在本机。
 Windows 桌面端（Tauri 2 + Rust + Vue 3 + TypeScript）。**Android 与多端同步已推迟，本期不写。**
-当前阶段：第 2 轮 2b 及补写/字体收尾完成（单实例、主题入库、list/delete、日期导航与过去日期补写、自动保存快照、字体本地化；`check:rs` 12 个、`check:web` 16 个测试全绿；WebView2 CDP 验过主题持久化、补写不串日、字体加载与 900×600 布局）。M1 的连续三天验收还没做。下一步 M2：任务条目（手动新增、子串校验、stale）；任务提取仍在后续轮次。每轮开工第一件事读 `docs/PROGRESS.md`。
+当前阶段：第 3 轮今天页改版完成（2026-11-28），2026-11-29 补主题三态、Tabler 心情图标与正文卡分隔线；2026-11-30 新增 FR-11 任务便签（主窗口最小化/隐藏到托盘时才显示左/右/上三边吸附标签，悬停展开、靠边移开自动收，勾选双向同步）；2026-12-03 修复跨未记录日的计划继承、新增托盘与开机自启动、拆分关闭行为设置；`check:rs` 34 个、`check:web` 29 个测试全绿。M1 的连续三天验收还没做。下一步 M1 人工验收 → 底部模块规划；任务提取、周复盘与导出仍在后续轮次。每轮开工第一件事读 `docs/PROGRESS.md`。
 
 ## 文档地图（读哪个）
 
 | 文件 | 是什么 | 什么时候读 |
 |---|---|---|
-| `PRD.html` v0.5 | 产品定义，**唯一事实源**。含明确不做的事 | 任何需求判断有疑问时 |
-| `docs/SPECS/SPEC-001-tidelog-core.md` v0.8 | 技术设计：选型、表结构、命令契约、不变量、AI 规则 | 动手写代码前必读 |
+| `PRD.html` v0.12 | 产品定义，**唯一事实源**。含明确不做的事 | 任何需求判断有疑问时 |
+| `docs/SPECS/SPEC-001-tidelog-core.md` v0.18 | 技术设计：选型、表结构、命令契约、不变量、AI 规则 | 动手写代码前必读 |
 | `docs/research/ai-iteration-workflow.md` | 迭代节奏调研（外部资料） | 调整工作流程时参考 |
 | `docs/PROGRESS.md` | 当前阶段、下一步、已知缺口 | **每轮开工第一件事读它**，收尾时改它 |
 | `ui/README.md` | 方向 D 定稿、明暗主题、token 清单与落地方式 | 改界面前读 |
@@ -34,11 +34,19 @@ PRD 说做什么，SPEC 说怎么落地。两者冲突时以 PRD 为准，并回
 7. 每日自动快照，`backups/` 保留 7 份。
 8. 不做：完成率、连续天数、AI 评分/建议/情绪分析、云端、社交、推送提醒。
 9. 黑名单词命中即整条丢弃，不静默放行、不自动重试。
-10. 界面方向定为 D「Lumen」：macOS 式圆角窗口、228px 左侧栏、卡片分区，蓝色为唯一强调色。明暗两套主题**只换配色**，不换字号、行高、栏宽与布局；首启按系统偏好，之后记住选择。
-11. 主题偏好：骨架轮存 `localStorage['tidelog-theme']`；M1 建库后写入 `meta.theme`，走 `get_settings` / `set_settings`。
+10. 界面方向定为 D「Lumen」：macOS 式圆角窗口、228px 左侧栏、卡片分区，蓝色为唯一强调色。明暗两套主题**只换配色**，不换字号、行高、栏宽与布局；主题三态：默认跟随系统，选浅色/暗色后固定。
+11. 主题偏好：`meta.theme` 存 `system` / `light` / `dark`，走 `get_settings` / `set_settings`；`system` 时监听 `prefers-color-scheme` 实时跟随。旧 `localStorage['tidelog-theme']` 只作首次迁移。
 12. 不做：自定义配色、主题编辑器、按内容或时段自动换色。
 13. 今天页允许通过日期导航补写过去日期，未来日期不可选；切换日期前以快照保存当前记录，保存失败就留在当前日期。
-14. UI 字体：西文/数字默认系统 `Segoe UI`；品牌名用 Urbanist，日期数字与中文统一用 `OPPO Sans 4.0`（官方可变字体，原样打包 TTF 22.7MB；OPPO 许可要求软件内署名、禁止修改字体文件、禁止单独分发字体），等宽数字用 DM Mono。Urbanist / DM Mono 以本地 WOFF2 打包，不再从 Google Fonts 在线加载；桌面小字最小 12px。
+14. UI 字体：西文/数字默认系统 `Segoe UI`；品牌名用 Urbanist，日期数字与中文统一用 `OPPO Sans 4.0`（官方可变字体，原样打包 TTF 22.7MB；按用户 2026-11-28 确认不再署名；仍禁止修改字体文件、禁止单独分发字体），等宽数字用 DM Mono。Urbanist / DM Mono 以本地 WOFF2 打包，不再从 Google Fonts 在线加载；桌面小字下限 15px（第 3 轮由 12px +3）。
+15. 外壳与窗口：无应用内顶栏（品牌只在系统标题栏）；主题入口在设置页「外观」，用跟随系统 / 浅色 / 暗色三态分段控件；侧栏可折叠为 64px 图标栏并记住（`localStorage`）；最小窗口 1000×600，不再有窄屏字号缩小/堆叠断点。
+16. 心情五档用本地内嵌的 Tabler Icons 单色表情（`mood-sad-2` / `mood-sad` / `mood-empty` / `mood-smile` / `mood-happy`，MIT，许可证在 `src/assets/icons/`；`aria-label` / `title` 保留文字档位）；「补写」徽标在正文卡头部；「回今天」为图标按钮。
+17. 「今天」正文卡的分隔线在标题下方（整宽），输入区本身不再画下划线；正文/计划标题点击聚焦对应输入；计划回车后保持焦点连续录入，提示文案不含「回车确认」。
+18. 今日计划 = 今日待办：可空、可勾选完成；未完成项在下次实际打开计划时带入（完成项不继承）。没打开的日子算「未记录日」，不建 `plan_days`、不建计划行；继承从 `meta.lastPlanDay`（最近一次在当天实际打开的计划日）继续，跨过这些未记录日。某天实际打开但计划为空/被删空，则次日从它继承 0 条，不再往前找；过去日期补看不会更新 `lastPlanDay`。新增项当天用强调色、继承项中性色，次日全部同色。每天只初始化一次（`plan_days` 标记）；旧 `entries.plan` 文本首次读取时按行迁移为继承项。没有完成率、逾期或累计统计。
+19. 日期选择用自绘月历（`src/components/DatePicker.vue`），不加第三方日期库；未来日期禁用，键盘可用；日期箭头/日历按钮为无底衬图标按钮，悬停/按下用强调色软背景。
+20. 今天页本轮不提供「提取任务」入口与任务区（未接 AI）；`tasks` 表、命令与 `entries.plan` 字段保留，后续轮次再恢复。底部留空，不做占位模块。
+21. 任务便签是独立的置顶浮窗（label `sticky`，`always_on_top`、`skip_taskbar`、无边框透明），不是桌面壁纸层：不做 WorkerW、不做 `always_on_bottom`；托盘常驻见第 22 条。支持左/右/上三条边吸附，下边缘不参与；左右竖条 28×96，顶部横条 96×28，标签只显示 Urbanist 13px 的「TideLog」，不带图标或拖点；展开统一 320×400 卡片；默认右侧距顶 96px。悬停展开；靠近支持边时移开 650ms 自动收起，拖到屏幕中间则保持展开；便签头部不放收起/关闭按钮，关闭只走设置页开关。只显示逻辑今天的计划，可勾选并与主窗口双向同步；设置页只有一个开关。卡片和标签不画投影。只在主窗口最小化、隐藏到托盘或不可见时显示：主窗口 `Resized` / `Focused` 触发 `sync_visibility`，打开/恢复即销毁标签，开关保持开启；启动时主窗口可见，不显示标签。窗口创建/移动/显示命令必须 `async fn`（Tauri 同步命令跑主线程会自锁）。关主窗口按第 22 条：默认隐藏到托盘、应用不退出，可设置改为退出；从托盘菜单退出时便签一起关闭。
+22. 托盘与开机自启动：应用运行期间常驻托盘（`tauri` 的 `tray-icon` feature），左键/菜单「显示 Tidelog」恢复主窗口，菜单「退出 Tidelog」先发 `tray-exit-requested` 让前端 `flushSave()`，成功后 `quit_app` 退出。关闭主窗口按 `meta.closeAction` 分支：`tray`（默认）调 `hide_main_window` 隐藏、不销毁；`exit` 调 `quit_app` 退出。托盘菜单「退出」始终退出。设置页「启动与托盘」把开机自启动开关和「关闭主窗口时」二选一分段控件拆开。设置页「开机自启动」写当前用户 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 的 `Tidelog` 值，内容为 `"<exe>" --hidden`；关闭时删除，不写系统级、不要管理员权限。启动参数 `--hidden` 时主窗口隐藏到托盘；主窗口配置 `visible:false`，`setup` 里异步 `show` 或保持隐藏，避免正常启动闪窗。
 
 ## 解释与汇报的规矩（用户反馈，硬要求）
 
@@ -70,8 +78,9 @@ PRD 说做什么，SPEC 说怎么落地。两者冲突时以 PRD 为准，并回
 ```
 src-tauri/src/{commands,domain,db,ai,export,sync}/    Rust 侧，一个模块一类对象
 src-tauri/migrations/NNNN_*.sql                       迁移，已发布的文件禁止改
-src/assets/fonts/                                     Urbanist / DM Mono WOFF2 + OFL
+src/assets/fonts/                                     Urbanist / DM Mono WOFF2 + OPPO Sans TTF + 许可
 src/{api,stores,views,styles}/                       前端
+src/components/                                      前端组件（DatePicker 等）
 ui/                                                  界面静态稿，不是产品代码
 .tmp/ .screenshots/                                  一次性脚本与截图，被 git 忽略
 ```

@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Tidelog 产品需求文档 v0.5</title>
+<title>Tidelog 产品需求文档 v0.12</title>
 <style>
 :root{
   --paper:#FBFAF8;
@@ -149,13 +149,13 @@ textarea.rest{color:var(--faint);background:#FAFAF8}
 
 <main>
 <header>
-  <div class="kicker">Product Requirements · v0.5</div>
+  <div class="kicker">Product Requirements · v0.12</div>
   <h1>Tidelog</h1>
   <p class="lede">个人日记与复盘应用。日记照常自由地写，复盘只做短的评述；两者并行，互不吞并。每周一次压缩，每一条反复出现的问题沿时间累积成一条线。</p>
   <div class="meta">
     <span><b>使用者</b> 作者本人（单用户）</span>
     <span><b>平台</b> Windows 桌面（Android 推迟）</span>
-    <span><b>日期</b> 2026-11-04 · 修订 2026-11-24</span>
+    <span><b>日期</b> 2026-11-04 · 修订 2026-11-29</span>
     <span><b>状态</b> 已确认</span>
   </div>
 </header>
@@ -256,7 +256,7 @@ textarea.rest{color:var(--faint);background:#FAFAF8}
     <tr>
       <td><strong>日记录</strong><br><span class="id">Entry</span></td>
       <td>某一天的全部输入，一天一条，唯一。</td>
-      <td>日期；正文（可空）；心情（可空，五档）；日状态；计划（可空）；任务条目列表</td>
+      <td>日期；正文（可空）；心情（可空，五档）；日状态；今日计划（待办列表，可空）；任务条目列表</td>
     </tr>
     <tr>
       <td><strong>任务条目</strong><br><span class="id">Task</span></td>
@@ -314,23 +314,23 @@ textarea.rest{color:var(--faint);background:#FAFAF8}
   </tbody>
 </table>
 
-<p><strong>布局。</strong>打开应用默认落在今天。顶部是日期和日期导航（前一天 / 后一天、日期选择、回今天）；中间一块自由文本区，不显示占位文案；下方依次是心情、计划、以及休息开关。</p>
+<p><strong>布局。</strong>打开应用默认落在今天。左侧栏可折叠为图标栏；主区顶部是日期和日期导航（前一天 / 后一天、日历选择、回今天）；中间一块自由文本区，不显示占位文案；下方左侧是今日计划（待办），右侧是心情；休息开关在日期行右侧。</p>
 
 <table>
   <thead><tr><th style="width:24%">区域</th><th>规则</th></tr></thead>
   <tbody>
     <tr><td>日期导航</td><td>可切到过去任意一天补写；未来日期不可选。切换日期前先保存当前记录，保存失败就留在当前日期。</td></tr>
     <tr><td>正文</td><td>可空。一段自由文本，长度不设上限，但不鼓励写长。不做字数统计、不做写作提示。</td></tr>
-    <tr><td>心情</td><td>五档：很低 / 偏低 / 一般 / 不错 / 很好。可空。选填不构成任何「今日评分」。</td></tr>
-    <tr><td>计划</td><td>自由文本，可空。<strong>没有完成 / 未完成状态，不参与任何统计，不出现在周摘要的计数里。</strong></td></tr>
-    <tr><td>今天休息</td><td>开关。打开后正文区变淡并显示「休息日」，仍可写一句话。这天的记录不会被视作中断。</td></tr>
+    <tr><td>心情</td><td>五档：很低 / 偏低 / 一般 / 不错 / 很好，用单色表情图标呈现（悬停与读屏保留文字档位）。可空。选填不构成任何「今日评分」。</td></tr>
+    <tr><td>今日计划</td><td>今天的待办列表，可空。每条可手动勾选完成，完成项当天显示为已关闭；新增项与继承项当天用颜色区分，次日全部同色。<strong>没有完成率、逾期或累计统计；完成项次日不再继承，未完成项在下次实际打开计划时带入。没打开应用的日子算「未记录日」，不建计划行，未完成项从最近一次实际打开的计划日继续带入。</strong></td></tr>
+    <tr><td>工作日 / 休息日</td><td>开关，两档文案固定为「工作日」「休息日」。切到休息日后正文区变淡，仍可写一句话。这天的记录不会被视作中断。</td></tr>
   </tbody>
 </table>
 
 <p><strong>处理规则。</strong></p>
 <ul>
   <li>同一天再次打开是继续编辑，永不产生第二条记录。</li>
-  <li>过去日期可以补写；打开过去日期时，正文、心情、计划、休息都按该日读取和保存。</li>
+  <li>过去日期可以补写；打开过去日期时，正文、心情、今日计划、休息都按该日读取和保存。</li>
   <li>保存是自动的，没有保存按钮；切换日期或退出前先保存当前记录。保存失败时停在当前日期，不把旧内容写到新日期。</li>
   <li>一天的边界默认在凌晨 04:00。00:00–03:59 写下的内容计入前一天，以适配熬夜场景。<span class="tag">决策</span><span class="tag tbd">具体时刻待定</span></li>
   <li>日期与边界时间均按设备本地时区计算，不联网校时。</li>
@@ -339,14 +339,14 @@ textarea.rest{color:var(--faint);background:#FAFAF8}
 <p><strong>结果。</strong>记录立即可见，不弹出成功提示。</p>
 
 <div class="demo">
-  <div class="demo-bar"><span>界面示意 · FR-01 / FR-02</span><span class="live">可直接操作</span></div>
+  <div class="demo-bar"><span>界面示意 · FR-01 / FR-02（任务区为后续轮次）</span><span class="live">可直接操作</span></div>
   <div class="demo-body">
     <div class="d-head">
       <div class="d-date">2026年11月4日 · 周三 <span class="rest-badge" id="restBadge">休息日</span></div>
       <label class="switch">
         <input type="checkbox" id="restToggle">
         <span class="track"></span>
-        <span class="switch-label">今天休息</span>
+        <span class="switch-label">工作日 / 休息日</span>
       </label>
     </div>
     <textarea id="entryText" rows="4"></textarea>
@@ -362,7 +362,7 @@ textarea.rest{color:var(--faint);background:#FAFAF8}
     </div>
     <div class="d-row">
       <span class="d-label">计划</span>
-      <input type="text" id="planInput" placeholder="明天想干点什么（可空，不计入统计）">
+      <input type="text" id="planInput" placeholder="添加今天的任务，回车确认（可空）">
     </div>
     <button class="btn" id="extractBtn">提取任务</button>
     <div class="cands" id="cands"></div>
@@ -378,6 +378,8 @@ textarea.rest{color:var(--faint);background:#FAFAF8}
 </ul>
 
 <h3>FR-02 任务提取 <span class="id">P0</span></h3>
+
+<p><strong>本轮状态。</strong>今天页暂不提供「提取任务」入口（未接入 AI）；任务对象与数据保留，后续轮次恢复。</p>
 
 <p><strong>用途。</strong>把正文里「做成了什么」摘出来，成为可被周复盘引用、可被主题线关联的最小单位。</p>
 
@@ -646,11 +648,29 @@ textarea.rest{color:var(--faint);background:#FAFAF8}
 
 <p><strong>方向。</strong>界面采用方向 D「Lumen」：macOS 式圆角窗口、左侧导航栏、卡片分区，蓝色作为唯一强调色。设计意图是让界面像一个安静的桌面应用，写作区退到窗口中央，与「AI 是镜子不是教练」的前提一致。<span class="tag">决策</span><span class="tag">v0.4</span></p>
 
-<p><strong>明暗切换。</strong>提供浅色与暗色两套主题。入口在应用内顶栏右侧，一个开关即可切换，立即生效；首次打开按系统的明暗偏好选择，之后记住使用者的选择。<span class="tag">决策</span><span class="tag">v0.4</span></p>
+<p><strong>明暗切换。</strong>提供跟随系统、浅色、暗色三种选择。入口在「设置 → 外观」，用分段控件切换，立即生效；默认跟随系统，系统明暗变化时实时跟随；选浅色或暗色后固定，并记住使用者的选择。应用内不设顶栏。<span class="tag">决策</span><span class="tag">v0.8</span></p>
 
 <p><strong>约束。</strong>两套主题只换颜色，不换字号、行高、栏宽与布局；窗口、侧栏、卡片保持同一套圆角。暗色是暖深色，不是纯黑，正文在两种主题下都保持高对比，不靠调暗文字来压视觉重量。主题偏好只存本机，不进导出内容。</p>
 
 <p><strong>不做。</strong>自定义配色、主题编辑器、按内容或时段自动换色。</p>
+
+<h3>FR-11 任务便签 <span class="id">P1</span></h3>
+
+<p><strong>形态。</strong>设置页可开启「任务便签」：默认在屏幕右侧距顶部 96px 常驻一个任务标签，窗口始终置顶、不进入任务栏。支持左、右、上三条边，下边缘不吸附；左右边为 28×96 竖条标签，顶部为 96×28 横条标签，标签只显示「TideLog」，不加图标或拖点。鼠标移入展开为 320×400 卡片；靠近任一支持边缘时，移开约 0.6 秒自动收起并吸附最近边；拖到屏幕中间则保持展开。便签头部不提供收起/关闭按钮，关闭只走设置页开关；展开时可拖动位置，收起时记住吸附边与该边上的偏移量。标签和卡片都跟随应用明暗主题，不画投影。<span class="tag">决策</span><span class="tag">v0.9</span></p>
+
+<p><strong>内容。</strong>只显示逻辑今天的任务，和今天页计划一致：新增项强调色、继承项正文色、完成项灰色删除线。便签内可直接勾选，修改与主窗口双向同步；不在便签内新增、编辑或删除任务。没有完成率、逾期、提醒或「未完成」统计。</p>
+
+<p><strong>生命周期。</strong>开关默认关闭；开启后，只在主窗口最小化、隐藏到托盘或不可见时显示收起标签，主窗口打开或恢复时自动关闭标签、开关保持开启。关闭主窗口会隐藏到托盘，应用不退出，任务便签继续按此规则显示；从托盘菜单退出时应用与便签一起关闭。下次正常启动主窗口是打开的，所以不显示；再次最小化/隐藏时按上次吸附的左/右/上边缘与位置恢复。便签是置顶浮窗，不是桌面壁纸层（不做 WorkerW / `always_on_bottom`），Win+D 最小化主窗口后标签仍保持可见。</p>
+
+<p><strong>不做。</strong>下边缘吸附、自定义标签颜色/字号、贴桌面层、多显示器独立便签、AI 推荐任务。（托盘常驻由 FR-12 提供。）</p>
+
+<h3>FR-12 开机自启动与托盘 <span class="id">P1</span></h3>
+
+<p><strong>托盘。</strong>应用运行期间常驻系统托盘。左键点击或菜单「显示 Tidelog」恢复主窗口；菜单「退出 Tidelog」先保存当前记录，再退出应用。关闭主窗口的行为可配置：默认「隐藏到托盘」，也可选「退出应用」；两者都由设置页独立控制。<span class="tag">决策</span><span class="tag">v0.12</span></p>
+
+<p><strong>开机自启动。</strong>设置页新增「开机自启动」开关，默认关闭。开启时写入当前用户 Windows `Run` 键，值为应用路径加 `--hidden`，登录后隐藏到托盘启动；关闭开关删除该键。只写当前用户，不需要管理员权限。<span class="tag">决策</span><span class="tag">v0.11</span></p>
+
+<p><strong>约束。</strong>托盘只有一个图标；不做托盘通知、气泡提醒、开机启动延时或多托盘图标。设置页把「开机自启动」与「关闭主窗口时」拆成两个独立控件；关闭行为默认隐藏到托盘，托盘菜单的「退出」始终直接退出。任务便签在主窗口隐藏/最小化时显示。</p>
 
 <div class="rule"></div>
 
@@ -664,8 +684,8 @@ textarea.rest{color:var(--faint);background:#FAFAF8}
       <td>默认凌晨 04:00，可调。00:00 至边界时间之间的内容计入前一天。周界随之顺延。</td>
     </tr>
     <tr>
-      <td class="id">R-2</td><td>没有「未完成」</td>
-      <td>全应用不存在未完成、逾期、待办状态。只记录做过的事。计划是纯文本，没有勾选、没有状态、不进统计。</td>
+      <td class="id">R-2</td><td>没有「未完成」负债</td>
+      <td>全应用不存在完成率、逾期或累计待办。今日计划只当天有效：完成项当天关闭、次日不继承；未完成项在下次实际打开计划时带入，跨过没打开应用的日子（这些日子算「未记录日」，不建计划行），但不计入任何统计。某天实际打开但计划为空或删空，则次日不再往前找。计划不是任务系统的一部分，也不出现在周摘要的计数里。</td>
     </tr>
     <tr>
       <td class="id">R-3</td><td>四种日状态</td>
@@ -732,6 +752,55 @@ textarea.rest{color:var(--faint);background:#FAFAF8}
 <table>
   <thead><tr><th style="width:10%">版本</th><th style="width:16%">日期</th><th>变更</th></tr></thead>
   <tbody>
+    <tr>
+      <td>v0.12</td>
+      <td>2026-12-03</td>
+      <td>
+        托盘设置拆成两个独立控件：开机自启动开关；关闭主窗口时二选一（隐藏到托盘 / 退出应用），默认隐藏到托盘。关闭行为存 `meta.closeAction`，托盘菜单「退出 Tidelog」始终退出。
+      </td>
+    </tr>
+    <tr>
+      <td>v0.11</td>
+      <td>2026-12-03</td>
+      <td>
+        新增 FR-12 开机自启动与托盘：应用常驻托盘，关闭主窗口隐藏到托盘、不退出，托盘菜单可显示主窗口或退出；设置页新增开机自启动开关，写当前用户 Windows Run 键并以 --hidden 隐藏启动。任务便签在主窗口隐藏/最小化时显示。
+      </td>
+    </tr>
+    <tr>
+      <td>v0.10</td>
+      <td>2026-12-03</td>
+      <td>
+        计划继承跨未记录日：没打开应用的日子不建计划行、算「未记录日」；未完成项在下次实际打开计划时从最近一次实际打开的计划日继续带入。某天实际打开但计划为空或删空，则次日从它继承 0 条，不再往前找；过去日期补看不会改变继承源。存量数据已把 12 月 1 日 2 条未完成项补入 12 月 3 日。
+      </td>
+    </tr>
+    <tr>
+      <td>v0.9</td>
+      <td>2026-11-30</td>
+      <td>
+        新增 FR-11 任务便签：设置页一个开关；默认右侧常驻置顶标签，支持左/右/上三条边吸附（左右 28×96 竖条、顶部 96×28 横条，标签只显示 TideLog，头部只保留打开按钮、无投影，下边缘不吸附）；悬停展开为 320×400 卡片，靠边移开自动收起，拖到中间保持展开；只显示逻辑今天的任务，可勾选并与主窗口双向同步；只在主窗口最小化/不可见时显示，主窗口打开即隐藏；关闭主窗口时便签一起退出。不做桌面壁纸层与托盘常驻。
+      </td>
+    </tr>
+    <tr>
+      <td>v0.8</td>
+      <td>2026-11-29</td>
+      <td>
+        外观新增「跟随系统」：设置页由单一开关改为跟随系统 / 浅色 / 暗色三态分段控件；默认跟随系统，Windows 明暗变化时实时跟随，选浅色或暗色后固定并记住。主题偏好仍只存本机。
+      </td>
+    </tr>
+    <tr>
+      <td>v0.7</td>
+      <td>2026-11-28</td>
+      <td>
+        取消应用内顶栏（品牌只保留在系统标题栏），明暗开关移入「设置 → 外观」；侧栏可折叠为 64px 图标栏，最小窗口提到 1000×600（不再有窄屏字号缩小）；心情五档改为单色表情图标；补写徽标移到正文卡头部，回今天改为图标按钮；正文输入加下划线，正文/计划标题可点击进入输入。
+      </td>
+    </tr>
+    <tr>
+      <td>v0.6</td>
+      <td>2026-11-28</td>
+      <td>
+        今日计划改为待办列表：可空、可勾选完成、次日只继承未完成项；新增与继承项当天分色。休息开关文案固定为「工作日 / 休息日」。日期选择改为自绘月历（未来日期不可选）。今天页小字下限提到 15px；主题改中性色；移除「提取任务」入口与任务区（FR-02 后续轮次恢复），R-2 按新计划语义改写。
+      </td>
+    </tr>
     <tr>
       <td>v0.5</td>
       <td>2026-11-24</td>

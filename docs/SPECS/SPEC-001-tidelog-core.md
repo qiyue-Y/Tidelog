@@ -3,9 +3,9 @@
 | 项 | 值 |
 |---|---|
 | 状态 | 已确认 |
-| 版本 | 0.9 |
-| 日期 | 2026-11-28 |
-| 关联 | `PRD.html` v0.5 |
+| 版本 | 0.18 |
+| 日期 | 2026-12-03 |
+| 关联 | `PRD.html` v0.12 |
 | 覆盖范围 | Windows 桌面端 P0 详细到可直接实现；月/年复盘只定契约；Android 与多端同步暂不实现 |
 | 平台 | Windows 桌面（Tauri 2） |
 
@@ -304,6 +304,25 @@ struct AppError { code: String, message: String }
 
 `save_entry` 的副作用顺序固定：写 entries → 重新校验该日所有任务 → 返回最新状态。
 
+#### 4.1.1 计划（今日待办，v0.10）
+
+| 命令 | 入参 | 出参 | 说明 |
+|---|---|---|---|
+| `get_plan` | `date` | `PlanItemView[]` | 首次访问时初始化：旧 `entries.plan` 文本按行迁移；逻辑今天再按 §4.1.2 复制未完成项（carried=1） |
+| `add_plan_item` | `date, text` | `PlanItemView` | text 去空白后 1..=140 字符；新项 carried=0 |
+| `set_plan_item_done` | `id, done` | `PlanItemView` | 当天关闭/重开，写 done_at |
+| `delete_plan_item` | `id` | `void` | 软删除；重复删除幂等 |
+
+`PlanItemView` = `id, date, text, done, carried, position`。详细规则与 UI 见 `SPEC-002`。
+
+#### 4.1.2 跨未记录日的继承（v0.16）
+
+- `meta.lastPlanDay` 记录最近一次**在当天**实际初始化的计划日。`get_plan` / `add_plan_item` 以逻辑今天调用时更新它；查看过去日期（`date != today`）不更新。
+- 今天首次初始化时，若 `lastPlanDay` 早于今天，就从该日复制未完成、未删除的计划项（carried=1）；`lastPlanDay` 不存在时退回“昨天”，兼容升级前的数据。
+- 中间没打开应用的日子不写 `plan_days`、不建计划行，日状态仍是「未记录」；继承直接跨过它们。
+- 某天实际打开但计划为空或被删空，`lastPlanDay` 仍更新到该日；次日从它继承 0 条，不再往前找，避免把已删除的旧任务复活。
+- 旧 `entries.plan` 文本迁移优先于继承；迁移时同样更新 `lastPlanDay`。
+
 ### 4.2 任务
 
 | 命令 | 入参 | 出参 | 说明 |
@@ -365,9 +384,9 @@ struct AppError { code: String, message: String }
 | `get_settings` | — | `Settings` |
 | `set_settings` | `Settings` | `Settings` |
 
-`Settings` 在 2b 先只落地 `theme`（`'light' | 'dark' | null`，`null` 表示尚未初始化）；`boundaryHour`、`aiBaseUrl`、`aiModel`、`deviceName` 随设置页轮次加入。密钥不在其中，也不出现在 `get_settings` 的返回里。
+`Settings` 在 2b 先只落地 `theme`（`'system' | 'light' | 'dark' | null`，`null` 表示尚未初始化，首次读取落到 `system` 并写回）；`boundaryHour`、`aiBaseUrl`、`aiModel`、`deviceName` 随设置页轮次加入。密钥不在其中，也不出现在 `get_settings` 的返回里。
 
-`theme` 首次启动按系统明暗偏好写入；旧 `localStorage['tidelog-theme']` 在首次启动迁移到 `meta.theme`，写库成功后删除旧键，之后切换只走 `get_settings` / `set_settings`。
+`theme` 默认 `system`；跟随系统时监听 `prefers-color-scheme` 并实时应用，选 `light` / `dark` 后固定。旧 `localStorage['tidelog-theme']` 在首次启动作为旧偏好迁移到 `meta.theme`，写库成功后删除旧键，之后切换只走 `get_settings` / `set_settings`。
 
 密钥单独走两条命令，只处理存在性：
 
@@ -375,6 +394,53 @@ struct AppError { code: String, message: String }
 |---|---|---|---|
 | `set_ai_key` | `key: string` | `void` | 写入 Windows 凭据管理器，写后不回显、不落库、不进日志 |
 | `get_ai_key_status` | — | `{ configured: boolean }` | 只回是否已配置，永不回密钥本身 |
+
+### 4.6 任务便签（v0.15）
+
+窗口与数据命令：
+
+| 命令 | 入参 | 出参 | 说明 |
+|---|---|---|---|
+| `get_sticky_note` | — | `{ enabled, edge }` | 读 `meta.stickyNote` / `meta.stickyEdge`；设置页与便签初始化 |
+| `set_sticky_note` | `enabled` | `{ enabled, edge }` | 写开关；主窗口最小化/不可见时才创建收起标签，主窗口打开时不创建；关闭销毁窗口；成功后发 `sticky-changed` |
+| `set_sticky_collapsed` | `collapsed` | `edge` | 收起/展开窗口；收起前按当前窗口矩形选择最近支持边并写偏移；返回吸附边 |
+| `save_sticky_position` | — | `void` | 展开态拖动后更新最近支持边与对应偏移；前端 400ms 防抖调用 |
+| `open_main_window` | — | `void` | 还原、显示并聚焦主窗口 |
+
+这些命令中**碰窗口的全部是 `async fn`**：Tauri 同步命令跑在主线程，创建/移动/显示窗口会等待主线程而自锁；只有 `get_sticky_note` 是同步的纯 DB 读取。
+
+窗口契约：
+
+- label `sticky`；URL `index.html?sticky=1&edge={right|left|top}`；窗口只在主窗口最小化/不可见时创建，初始就是收起标签。
+- 支持 `right` / `left` / `top` 三条边；`bottom` 不支持，选择最近边时忽略下边。
+- `always_on_top(true)`、`skip_taskbar(true)`、`decorations(false)`、`transparent(true)`、`resizable(false)`、`closable(false)`、`focused(false)`、`shadow(false)`、`no_redirection_bitmap(true)`。
+- 展开外层统一 344×424（卡片 320×400，四周 12px 透明边）；收起：右边/左边 40×120（标签 28×96），顶部 96×40（标签 96×28，贴顶）。收起标签只显示 Urbanist 13px 的「TideLog」，不加图标或拖点；卡片和标签不画投影。
+- 右侧默认顶部偏移 96px；左/右按 `stickyTop` 夹在 `work_area` 高度内；顶部按 `stickyLeft` 夹在工作区宽度内，并让横条与展开卡片中心对齐。
+- 吸附边与偏移：`meta.stickyEdge` + `meta.stickyTop`（左右）或 `meta.stickyLeft`（顶部）；无迁移，旧数据默认 right / 96。
+- Windows 会给首次创建的窄窗口套最小宽度，所以创建时先按展开尺寸建、`visible(false)`，再缩到标签并显示。
+- ACL：`src-tauri/capabilities/sticky.json`，权限 `core:default` + `core:window:allow-start-dragging`；拖动头部走 `data-tauri-drag-region`。
+- 事件：`plan-updated` `{ date, source: 'main' | 'sticky' }`、`theme-changed` `{ theme }`、`sticky-changed` `{ enabled, edge }`。自己发的 event 用 `source` 忽略，避免回环刷新。
+- 主窗口 `Resized` / `Focused` 事件触发 `sync_visibility`：开关开启且主窗口最小化或不可见时才创建收起标签；主窗口打开/恢复时销毁标签，开关保持开启。启动时主窗口可见，不创建标签。
+- 关闭主窗口改为隐藏到托盘（`hide_main_window`），应用不退出；`Destroyed` 只在托盘退出/`app.exit` 时出现，Rust 仍调 `app.exit(0)` 兜底。便签头部不放关闭按钮，关闭只走设置页开关（`set_sticky_note(false)`）。
+- 便签只读 `get_plan` / `set_plan_item_done`；不新增、不编辑、不删除任务，不出现完成率、逾期或提醒。逻辑日到下一个 04:00 自动重载；主窗口仍保持「不自动切当前日期」。
+- 自动收起只在窗口到左/右/上任一支持边的距离 ≤64 逻辑像素时触发；鼠标移开 650ms 后判断，不靠近就保持展开。头部不提供收起按钮；从屏幕中间拖回支持边附近再移开才能收起，关闭走设置页开关。
+
+### 4.7 托盘与开机自启动（v0.17）
+
+| 命令 | 入参 | 出参 | 说明 |
+|---|---|---|---|
+| `hide_main_window` | — | `void` | 隐藏主窗口并同步便签可见性；关闭主窗口走这里，不退出 |
+| `quit_app` | — | `void` | `app.exit(0)`；只由托盘退出路径在保存完成后调用 |
+| `get_autostart_enabled` | — | `boolean` | 查询 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 的 `Tidelog` 值 |
+| `set_autostart_enabled` | `enabled` | `boolean` | 写入/删除当前用户 Run 值；值内容是 `"<current_exe>" --hidden` |
+| `get_close_action` | — | `"tray" \| "exit"` | 读 `meta.closeAction`，缺失/非法回 `tray` |
+| `set_close_action` | `action` | `"tray" \| "exit"` | 校验并写 `meta.closeAction`；其他值拒绝 |
+
+- Cargo 开启 `tauri` 的 `tray-icon` feature；托盘菜单 `show` / `quit`，左键点击托盘图标恢复主窗口。`quit` 发 `tray-exit-requested` 给前端，前端 `flushSave()` 成功后调 `quit_app`；保存失败则显示主窗口让用户看到错误。
+- 主窗口配置 `visible: false`，`setup` 中根据启动参数 `--hidden` 决定隐藏到托盘还是异步显示主窗口；正常启动不会闪出隐藏窗口。启动隐藏时再跑 `sync_visibility`，让已开启的任务便签按规则出现。
+- 开机自启动只写当前用户 Run 键，不需要管理员权限，不新增 Cargo/npm 依赖（调用系统 `reg.exe`，`CREATE_NO_WINDOW`）。
+- 关闭主窗口：前端 `onCloseRequested` 拦截，`flushSave()` 成功后按 `meta.closeAction` 分支：`tray` 调 `hide_main_window` 隐藏、不退出；`exit` 调 `quit_app` 退出。默认 `tray`；托盘菜单「退出 Tidelog」不受该设置影响，始终先保存再退出。
+- 设置页「启动与托盘」卡拆成两个独立控件：开机自启动开关；关闭主窗口时二选一分段按钮（隐藏到托盘 / 退出应用）。
 
 ---
 
@@ -384,28 +450,28 @@ struct AppError { code: String, message: String }
 
 | 路由 | 页面 | 内容 |
 |---|---|---|
-| `/` | 今天 | 完整：日期与休息开关、正文、心情、计划、任务区 |
+| `/` | 今天 | 完整：日期与休息开关、正文、今日计划（待办）、心情；任务区本轮移除（FR-02 延后） |
 | `/week/:start?` | 周复盘 | 完整：四块 + 归线 + 原文挂线 |
 | `/threads` | 主题线 | 完整：列表、合并、归档 |
-| `/settings` | 设置 | 完整：日边界、AI 地址与模型、密钥、设备名、外观（明暗） |
+| `/settings` | 设置 | 完整：日边界、AI 地址与模型、密钥、设备名、外观（跟随系统 / 浅色 / 暗色） |
 
-全局外壳：窗口最大 1280×880，最小 900×600；左侧 228px 侧栏（今天 / 本周 / 线 / 设置；900px 窗口下收窄到 204px），主内容区最大 980px；明暗切换放在应用内顶栏右侧。窄于 760px 时侧栏变底部标签栏。
+全局外壳：窗口最大 1280×880，最小 1000×600；无应用内顶栏；左侧 228px 侧栏可折叠为 64px 图标栏（折叠状态存 `localStorage`），主内容区最大 980px；明暗切换在设置页「外观」。窄屏字号缩小与堆叠断点已移除（最小 1000×600）。
 
 Android 推迟，本期不建移动端路由与条件编译分支。将来做时按「今天页 + 只读周摘要」两页实现。
 
 ### 5.2 今天页
 
-自上而下：日期与日期导航、休息开关 / 正文 / 心情 / 计划 / 任务区。
+自上而下：日期与日期导航（箭头 / 自绘月历 / 回今天）、休息开关 / 正文 / 今日计划（待办，7 栏）+ 心情（5 栏）。
 
 交互细则：
 
-- 日期导航支持前一天、后一天、日历选择和「回今天」。过去日期可补写；未来日期不可选；正文不显示占位文案，休息开关文案为「这天休息」。
-- 切换日期前先保存当前记录：保存函数接收日期+正文+心情+计划的快照，不读取切换后的页面状态；保存失败则停在当前日期。
+- 日期导航支持前一天、后一天、日历选择和「回今天」。过去日期可补写；未来日期不可选；正文不显示占位文案，休息开关文案为「工作日 / 休息日」。
+- 切换日期前先保存当前记录：保存函数接收日期+正文+心情+计划（legacy 字段）的快照，不读取切换后的页面状态；保存失败则停在当前日期。
 - 正文失焦 800ms 后自动保存，写入 `save_entry`。切换日期或退出前强制保存一次。
-- `save_entry` 返回的任务列表用于就地刷新高亮，不整页重渲染。
-- 「提取任务」在正文非空时可点。点击后进入候选态：正文里高亮候选片段，下方列出候选，每条两个按钮「收下 / 忽略」。未操作即不产生任务。
-- 键盘：`Ctrl+Enter` 取当前选区手动新增任务；正文为空时也能新增，此时条目脱离正文（见 §3.3 第 3 条）。
-- 心情五档是互斥单选，再次点击已选项取消选择。
+- 今日计划为待办列表：新增项当天用强调色，继承项中性色；勾选完成当天关闭，未完成项在下次实际打开计划时从最近一次计划日继承，跨过未记录日；每天只初始化一次（见 SPEC-002）。
+- 心情五档用本地内嵌的 Tabler Icons 单色表情图标（`mood-sad-2` / `mood-sad` / `mood-empty` / `mood-smile` / `mood-happy`，MIT，许可证随 `src/assets/icons/` 保留），选中为强调色；`aria-label` 与 `title` 保留文字档位。互斥单选，再次点击已取消。
+- 正文卡头部显示「今天」或蓝色「补写」徽标；点击正文/计划标题会聚焦对应输入；正文卡的分隔线在标题下方（整宽），输入区本身不再画下划线；「回今天」为图标按钮。
+- 计划回车后保持输入焦点，连续录入；提示文案不含「回车确认」。
 
 ### 5.3 周复盘页
 
@@ -423,15 +489,22 @@ Android 推迟，本期不建移动端路由与条件编译分支。将来做时
 
 不引入组件库，用一套 CSS 变量描述颜色、间距、圆角、字号。
 
-- 窗口与结构：最大 1280×880，最小 900×600；左侧 228px 侧栏（900px 窗口下 204px），主内容区最大 980px；窄于 760px 时侧栏变底部标签栏。
+- 窗口与结构：最大 1280×880，最小 1000×600；无应用内顶栏；左侧 228px 侧栏可折叠为 64px 图标栏，主内容区最大 980px。
 - 颜色分两套：`:root` 浅色，`html[data-theme="dark"]` 覆盖；组件只引用语义变量，不写死色值。
   - 浅色：桌面 `#dfdedb`、窗口 `#f2f1ec`、内容 `#f7f6f1`、卡片 `#fffdf8`、正文 `#26251e`、次级 `#5a5850`、强调 `#2456d6`。
   - 暗色：桌面 `#1a1915`、窗口 `#23221c`、内容 `#1e1d18`、卡片 `#292822`、正文 `#dfdedb`、次级 `#9e9d99`、强调 `#7ea2ff`。
 - 圆角同一套：窗口 20、卡片 16、面板 12、控件 9–10；侧栏、标题栏、卡片不另起一套。
-- 字体：西文/数字默认系统 `Segoe UI`；中文与日期数字用 `OPPO Sans 4.0`（官方可变字体，原样 TTF 打包到 `src/assets/fonts/`；许可要求软件内署名、禁止修改字体文件、禁止单独分发字体）；品牌名用 Urbanist，等宽数字用 DM Mono；Urbanist / DM Mono 以 WOFF2 本地打包，不走 Google Fonts。桌面小字最小 12px，小字不用 600 字重、不加中文字距。正文 17px / 1.9，最大 62ch。
-- 切换入口在应用内顶栏右侧；首启按系统偏好，之后读 `theme`。切换只改 `data-theme`，字号、行高、栏宽不变。
+- 字体：西文/数字默认系统 `Segoe UI`；中文与日期数字用 `OPPO Sans 4.0`（官方可变字体，原样 TTF 打包到 `src/assets/fonts/`；按用户 2026-11-28 确认不再署名；禁止修改字体文件、禁止单独分发字体）；品牌名用 Urbanist，等宽数字用 DM Mono；全局默认字重 450（标签 500、标题/按钮 600 不变），缓解无 hinting 字体在 100% 缩放下的偏淡；Urbanist / DM Mono 以 WOFF2 本地打包，不走 Google Fonts。桌面小字最小 15px（12px 档 +3；13px/13.5px 档 +3；导航 15、计划 16），小字不用 600 字重、不加中文字距。正文 17px / 1.9，最大 62ch。
+- 切换入口在设置页「外观」，三态分段控件：跟随系统 / 浅色 / 暗色。默认跟随系统；选 `system` 时监听 `prefers-color-scheme` 实时应用，选浅色或暗色后固定。切换只改 `data-theme`，字号、行高、栏宽不变。
 - 侧栏选中项用蓝色淡底 + 蓝色图标；蓝色只出现在选中态、主按钮和焦点环，正文保持中性。
 - 第 1 轮保留 Tauri 原生标题栏；D 原型的红黄绿窗口按钮不搬，应用内顶栏承担品牌、Rust 通道状态与明暗切换。自绘标题栏需要额外窗口权限，后续再评估。
+
+### 5.5 任务便签窗口
+
+- `src/main.ts` 按查询参数 `?sticky=1` 挂 `StickyNote.vue`，不挂 `App.vue`；`html[data-window="sticky"]` 把根背景改透明，卡片自己画背景，不画投影。便签窗口只在主窗口最小化/不可见时创建，加载时固定从收起标签开始。
+- 收起态：左/右边是 28×96 竖条按钮，顶部是 96×28 横条按钮；两者都只显示 Urbanist 13px 的「TideLog」，不带图标或拖点。展开态统一 320×400 卡片。悬停展开；靠近左/右/上边缘时鼠标移开 650ms 收起，拖到屏幕中间则保持展开；头部只有「打开 Tidelog」一个按钮，不提供收起/关闭。展开/收起时先让卡片淡出，再改窗口尺寸，避免窗口缩放闪动。
+- 便签复用 `src/api/plan.ts` 与 `src/api/sticky.ts`；任务文字、勾选框和完成态与今天页计划一致。空态只写「今天还没有任务」。
+- 主题读取 `get_settings`，并监听主窗口 `theme-changed`；系统主题下自行监听 `prefers-color-scheme`。窗口自己不做主题迁移，迁移只由主窗口负责。
 
 ---
 
@@ -630,7 +703,8 @@ else                                    → 并发修改
 - 合并状态机：§7.3 六个分支逐条断言，含并发落败进 `conflict_copies`。
 - entries：插入/读取往返、同日第二次写入的 `version_id` / `base_version_id` / `seq`、非法日期与心情拒绝。
 - list/delete：区间过滤、已删行排除、软删除幂等、同日再次写入复用原行并清空 `deleted_at`。
-- settings：空值默认、`theme` 往返、非法主题拒绝。
+- settings：空值默认、`theme` 的 `system` / `light` / `dark` 往返、非法主题拒绝；任务便签开关与 `stickyTop` 往返。
+- 便签布局：默认顶部 96px、左右/上下夹取、展开/收起外层尺寸，右/左/上三边吸附与最近边选择；下边不参与。
 - 导出：固定一组数据，比对生成的 Markdown 全文（golden 文件）。
 - 词频：停用词过滤、单字丢弃、专有名词保留。
 - 手动条目（`char_*` 为 NULL）不参与子串校验，正文改动后不被置 `stale`。
@@ -641,20 +715,27 @@ else                                    → 并发修改
 - 心情取消选择、休息开关联动正文样式。
 - 周视图在 AI 报错时仍渲染本地块。
 - `src/api/entries.ts` / `settings.ts` 的 invoke 封装：命令名与 camelCase 参数，含 `list_entries` / `delete_entry` / `get_settings` / `set_settings`。
-- 主题迁移：库里的 `theme` 优先，旧 localStorage 次之，最后系统偏好。
+- 主题迁移：库里的 `theme`（`system` / `light` / `dark`）优先，旧 localStorage 的浅色/暗色次之，最后默认 `system`。
+- 跟随系统：`system` 下切换系统明暗会实时改 `data-theme`；选浅色/暗色后系统变化不影响；重开保留选择。
 - 日期工具：前后一天跨月/跨年/闰日；切日期前的保存快照不把旧正文写到新日期。
 - 补写：过去日期可读可写，未来日期不可选；切回今天刷新逻辑日。
-- 明暗切换：只改 `data-theme`；切换前后栏宽、字号不变；重开保留上次选择。
-- 最小窗口 900×600：侧栏 + 主内容不横向溢出；390 宽侧栏变底部标签栏且正文区不可横向滚动。
+- 明暗切换：三态分段控件；`system` 跟随系统实时变化，浅色/暗色固定；只改 `data-theme`，切换前后栏宽、字号不变；重开保留上次选择。
+- 最小窗口 1000×600：侧栏 + 主内容不横向溢出；侧栏折叠 64px 后布局不破；心情五档图标保持单行。
+- `src/api/sticky.ts`：命令名与 `enabled` / `collapsed` 参数；任务便签设置开关与两向 `plan-updated` 刷新（Rust 布局测试 + 前端 mock）。
+- `src/api/autostart.ts`：`get_autostart_enabled` / `set_autostart_enabled` 命令名与布尔参数。
+- 计划继承：跨未记录日从 `lastPlanDay` 继续；实际打开但删空的一天会阻断继续回溯；过去日期补看不更新 `lastPlanDay`。
 
 **人工验证（Windows）**
 
 - 单实例：应用已打开时再次启动，不开第二个窗口，已有窗口被唤到前台。
 - 补写：切到昨天写入，切回今天再切回昨天，内容仍在；今天不出现昨天的正文。
-- 字体：断网启动时 Urbanist / DM Mono 仍从本地加载，中文仍走系统 UI 字体；小字在 900×600 下不横向溢出。
+- 字体：断网启动时 Urbanist / DM Mono 仍从本地加载，中文走本地 OPPO Sans 4.0；小字在 1000×600 下不横向溢出。
 - 最小窗口布局、中文输入法候选框不遮正文。
 - 快照：连续启动两次，`backups/` 只新增一份且不超过 7 份。
 - 断网且未配置密钥：全应用可用，只有 AI 块降级。
+- 任务便签：开关后右侧标签出现，悬停展开、靠边移开收起；左/右/上三边吸附与顶部横标签；下边缘不触发自动收起；始终置顶，Win+D 后标签仍可见；标签内勾选与主窗口双向同步；拖动后重启保持吸附边与位置；关主窗口隐藏到托盘、进程仍在，托盘退出后进程结束。
+- 托盘与启动：关闭行为为 `tray` 时进程存活、主窗口不可见、托盘图标在；为 `exit` 时进程退出；托盘菜单可重新显示/退出（退出前保存）；开机自启动写入当前用户 Run 键且值为 exe + `--hidden`，关闭后删除；`--hidden` 启动时主窗口不显示。
+- 关闭行为设置：默认 `tray`；`set_close_action` 拒绝非法值；两个分段按钮切换后刷新仍保持。
 
 ---
 
@@ -699,7 +780,16 @@ S-1、S-4 已在 v0.2 拍板（见上表）。以下三项来自 PRD 的待定�
 
 | 版本 | 日期 | 变更 |
 |---|---|---|
-| 0.9 | 2026-11-28 | 字体定稿：中文与日期数字统一 `OPPO Sans 4.0`（官方可变字体，原样 TTF 打包并署名），其余西文/数字保持 Segoe UI / Urbanist（品牌名）/ DM Mono。明暗主题去暖改中性（浅色纯白、暗色灰黑）。审查修复：禁用按钮对比、休息日文字色、心情/计划断点 850px、计划卡焦点环、保存失败内联原因（含 Rust `AppError` 解包）。 |
+| 0.18 | 2026-12-03 | 托盘设置拆成两个独立控件：开机自启动开关、关闭主窗口时（隐藏到托盘 / 退出应用，默认 tray）。新增 `meta.closeAction` 与 `get_close_action` / `set_close_action`；关闭守卫按设置隐藏或退出，托盘菜单退出不受影响。`check:rs` 34、`check:web` 29；实测 exit 关闭进程退出、tray 关闭进程存活。 |
+| 0.17 | 2026-12-03 | 新增托盘与开机自启动（FR-12）：`tray-icon` feature、托盘菜单显示/退出、左键显示主窗口；关闭主窗口改为隐藏到托盘，`hide_main_window` + `quit_app`，托盘退出先 `flushSave` 再退出；设置页「开机自启动」写当前用户 Run 键 `--hidden`；主窗口 `visible:false` + 启动参数控制显示/隐藏。`check:rs` 33、`check:web` 27；实测关窗进程存活、托盘图标存在、Run 键写删、`--hidden` 启动。 |
+| 0.16 | 2026-12-03 | 计划继承跨未记录日：新增 `meta.lastPlanDay`，记录最近一次在当天实际初始化的计划日；今天首次初始化从它复制未完成项，没打开的日子不建 `plan_days`/计划行；实际打开但为空/删空则次日不回溯；过去日期补看不更新。存量数据把 12 月 1 日 2 条未完成项补入 12 月 3 日（库备份 `tidelog.sqlite3.bak-20261203-plan-repair`）。`check:rs` 33、`check:web` 25 测试通过。 |
+| 0.15 | 2026-11-30 | 任务便签只在主窗口最小化/不可见时显示，主窗口恢复即销毁标签、启动不显示（托盘入口未做）；扩展到左/右/上三条边吸附（下边不支持）：收起按最近支持边，左右竖条 28×96、顶部横条 96×28，标签只显示 TideLog；头部只保留打开按钮，关闭走设置页；卡片/标签无投影；`meta.stickyEdge` / `meta.stickyTop` / `meta.stickyLeft`；`set_sticky_collapsed` 返回吸附边，`save_sticky_top` 改为 `save_sticky_position`；URL 带 `edge`。靠支持边移开 650ms 自动收起，拖到中间保持展开，手动收起按最近边。`check:rs` 30、`check:web` 25 测试通过；WebView2 实测右/左/上吸附、顶部横条、下边不触发、重启保持左右/左上位置。 |
+| 0.14 | 2026-11-30 | 新增任务便签（FR-11）：第二个 `sticky` 置顶窗口，右侧 96px 常驻，收起 32×128 / 展开 320×400，悬停展开；靠右边缘时移开 650ms 收起，拖到屏幕中间则保持展开，手动收起仍回右侧；数据复用今日计划并双向同步；设置页一个开关；`meta.stickyNote` / `meta.stickyTop`；新增 `capabilities/sticky.json`；窗口命令全为 async，避免 Tauri 主线程自锁；主窗口关闭退出应用。`check:rs` 27、`check:web` 25 测试通过；WebView2 实测悬停/收起、置顶、Win+D、双向勾选、拖动记忆、重启恢复、关主窗口退出。 |
+| 0.13 | 2026-11-29 | 外观改为三态：`system` / `light` / `dark`。设置页用「跟随系统 / 浅色 / 暗色」分段控件；默认 `system`，监听 `prefers-color-scheme` 实时跟随，选浅色/暗色后固定。Rust `set_settings` 接受 `system`；旧 localStorage 仍按浅/暗迁移；`check:rs` 21、`check:web` 20 测试通过。 |
+| 0.12 | 2026-11-29 | 心情五档由手绘 SVG 换成本地内嵌的 Tabler Icons（MIT）：`mood-sad-2` / `mood-sad` / `mood-empty` / `mood-smile` / `mood-happy`，保留 26px 尺寸、1.6px 线宽与文字 `aria-label` / `title`；许可证放在 `src/assets/icons/`，不新增 npm 依赖。同日把正文卡分隔线从输入区底部移到卡头下方，输入区不再画线。`check:web` 20 个测试与构建通过；浏览器实测 5 个 SVG、26×26、1.6px，颜色走 `currentColor`；正文卡卡头 border 生效、输入区 border 为 0。 |
+| 0.11 | 2026-11-28 | 外壳与心情微调：移除应用内顶栏，明暗入口移入设置页；侧栏可折叠为 64px 图标栏（状态存 `localStorage`）；最小窗口 1000×600，移除窄屏字号缩小与堆叠断点；心情五档改为单色表情图标；补写徽标移到正文卡头部，「回今天」改图标按钮；正文下划线、标题点击聚焦、计划回车保持焦点。 |
+| 0.10 | 2026-11-28 | 今天页结构改为「正文 + 今日计划（待办）+ 心情」，任务区与提取入口本轮移除（FR-02 延后）；新增计划命令（`get_plan` / `add_plan_item` / `set_plan_item_done` / `delete_plan_item`），详见 SPEC-002；日期选择改为自绘月历，休息开关文案「工作日 / 休息日」；小字下限 12→15px，导航 15、计划 16。 |
+| 0.9 | 2026-11-28 | 字体定稿：中文与日期数字统一 `OPPO Sans 4.0`（官方可变字体，原样 TTF 打包并署名），其余西文/数字保持 Segoe UI / Urbanist（品牌名）/ DM Mono；全局默认字重 450（实测 WebView2 忽略字体渲染参数，450 让无 hinting 字体更实）。明暗主题去暖改中性（浅色纯白、暗色灰黑）。审查修复：禁用按钮对比、休息日文字色、心情/计划断点 850px、计划卡焦点环、保存失败内联原因（含 Rust `AppError` 解包）。 |
 | 0.8 | 2026-11-24 | 字体与补写：UI 改用系统 `Segoe UI` / `Microsoft YaHei UI`，Urbanist / DM Mono 本地 WOFF2；桌面小字最小 12px。今天页增加日期导航与过去日期补写，未来不可选；正文取消占位文案；保存改为日期快照，切日期前等待保存，防止串日。`check:rs` 12、`check:web` 16 测试通过；WebView2 CDP 验证补写/回今天/字体加载，900×600 今天与补写状态均无横向溢出。 |
 | 0.7 | 2026-11-22 | 2b：单实例（`tauri-plugin-single-instance`）；`get_settings` / `set_settings` 只落地 `theme`，旧 localStorage 迁移到 `meta.theme`；`list_entries` 返回 `EntryBrief[]`，`delete_entry` 软删除且同日可重新写入。`check:rs` 12 测试、`check:web` 13 测试通过；WebView2 CDP 实窗验证主题持久化与单实例窗口数，`list/delete` 仍无 UI。 |
 | 0.6 | 2026-11-22 | 环境恢复：从 DSH 删除 Tidelog 工作区后，对根目录执行 `icacls /reset` 清掉 DSH 的 capability ACE 与 `Everyone` deny，再执行 `setintegritylevel Medium`，继承子项随之恢复；SQLite 从 `winsqlite3` 切回 `rusqlite bundled`，`check:rs` 8 测试、`check:web` 6 测试通过。 |
