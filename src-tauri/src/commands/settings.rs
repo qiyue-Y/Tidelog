@@ -12,3 +12,13 @@ pub fn get_settings(db: State<'_, Db>) -> Result<Settings, AppError> {
 pub fn set_settings(db: State<'_, Db>, settings: Settings) -> Result<Settings, AppError> {
     db.set_settings(settings)
 }
+
+#[tauri::command]
+pub fn get_close_action(db: State<'_, Db>) -> Result<String, AppError> {
+    db.close_action()
+}
+
+#[tauri::command]
+pub fn set_close_action(db: State<'_, Db>, action: String) -> Result<String, AppError> {
+    db.set_close_action(&action)
+}

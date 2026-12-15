@@ -16,10 +16,11 @@
         "title": "Tidelog",
         "width": 1280,
         "height": 880,
-        "minWidth": 900,
+        "minWidth": 1000,
         "minHeight": 600,
         "center": true,
-        "resizable": true
+        "resizable": true,
+        "visible": false
       }
     ],
     "security": {

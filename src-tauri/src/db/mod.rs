@@ -10,6 +10,7 @@ use serde::Serialize;
 use crate::domain::logical_date::DEFAULT_BOUNDARY_HOUR;
 
 pub mod entries;
+pub mod plan;
 pub mod settings;
 
 pub const DB_FILE_NAME: &str = "tidelog.sqlite3";
@@ -113,6 +114,16 @@ fn migrate(conn: &mut Connection) -> Result<(), AppError> {
         tx.execute_batch(include_str!("../../migrations/0001_init.sql"))?;
         tx.execute(
             "INSERT OR REPLACE INTO meta (key, value) VALUES ('schemaVersion', '1')",
+            [],
+        )?;
+        tx.commit()?;
+    }
+
+    if version < 2 {
+        let tx = conn.transaction()?;
+        tx.execute_batch(include_str!("../../migrations/0002_plan_items.sql"))?;
+        tx.execute(
+            "INSERT OR REPLACE INTO meta (key, value) VALUES ('schemaVersion', '2')",
             [],
         )?;
         tx.commit()?;
