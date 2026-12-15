@@ -12,6 +12,7 @@ use crate::domain::logical_date::DEFAULT_BOUNDARY_HOUR;
 pub mod entries;
 pub mod plan;
 pub mod settings;
+pub mod tasks;
 
 pub const DB_FILE_NAME: &str = "tidelog.sqlite3";
 

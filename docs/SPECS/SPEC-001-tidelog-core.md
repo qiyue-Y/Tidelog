@@ -3,9 +3,9 @@
 | 项 | 值 |
 |---|---|
 | 状态 | 已确认 |
-| 版本 | 0.18 |
-| 日期 | 2026-12-03 |
-| 关联 | `PRD.html` v0.12 |
+| 版本 | 0.20 |
+| 日期 | 2026-12-15 |
+| 关联 | `PRD.html` v0.14 |
 | 覆盖范围 | Windows 桌面端 P0 详细到可直接实现；月/年复盘只定契约；Android 与多端同步暂不实现 |
 | 平台 | Windows 桌面（Tauri 2） |
 
@@ -40,7 +40,7 @@
 
 不放环境变量：换 key 要改系统环境变量并重启应用，配置体验差。不放明文配置文件：用户目录里一份明文密钥，任何本地进程都能读，等于没加密。代价是多一个 Rust 模块和一次系统 API 调用。
 
-**Android 推迟。** PRD v0.2 把移动端移出本期范围，等功能稳定后再做适配。届时 Android 端不调用任何 AI：移动端没有可靠的「用户环境变量」，密钥只能落到应用私有目录或系统 keystore，演进成本高；移动端只做输入（正文、心情、休息开关）和只读的周摘要浏览。本期的桌面实现不受影响。
+**Android 推迟。** PRD v0.2 把移动端移出本期范围，等功能稳定后再做适配。届时 Android 端不调用任何 AI：移动端没有可靠的「用户环境变量」，密钥只能落到应用私有目录或系统 keystore，演进成本高；移动端只做输入（正文、心情）和只读的周摘要浏览。本期的桌面实现不受影响。
 
 ### 1.3 逻辑日
 
@@ -167,7 +167,7 @@ CREATE TABLE entries (
   log_date        TEXT NOT NULL UNIQUE,        -- 'YYYY-MM-DD' 逻辑日
   body            TEXT NOT NULL DEFAULT '',
   mood            INTEGER,                     -- 1..5，NULL 为未选
-  is_rest         INTEGER NOT NULL DEFAULT 0,
+  is_rest         INTEGER NOT NULL DEFAULT 0,     -- 旧手动标记，已废弃：休息日由正文与任务条目是否为空派生
   plan            TEXT NOT NULL DEFAULT '',
   version_id      TEXT NOT NULL,
   base_version_id TEXT,
@@ -294,13 +294,13 @@ struct AppError { code: String, message: String }
 |---|---|---|---|
 | `get_logical_date` | — | `{ date, weekStart }` | 按本地时间与 04:00 边界返回今天归属日与周起点；前端不自己算 |
 | `get_entry` | `date: string` | `EntryWithTasks \| null` | 不存在返回 null，不自动建行 |
-| `save_entry` | `date, body, mood, plan, isRest` | `EntryWithTasks` | 不存在则创建；保存后重新校验任务子串 |
+| `save_entry` | `date, body, mood, plan` | `EntryWithTasks` | 不存在则创建；保存后重新校验任务子串；不再接收 `isRest` |
 | `list_entries` | `from, to` | `EntryBrief[]` | 只回日期、是否休息、是否有正文、任务数，给周视图用 |
 | `delete_entry` | `date` | `void` | 软删除；重复删除幂等；同一天再次 `save_entry` 复用原行并清空 `deleted_at` |
 
-`EntryWithTasks` = `id, date, body, mood, isRest, plan, tasks`。2a 阶段 `tasks` 为空数组，任务表已建但还没有命令写入。
+`EntryWithTasks` = `id, date, body, mood, isRest, plan, tasks`。`isRest` 是派生字段（v0.20）：`trim(body)` 为空且没有未删除的任务条目时为 `true`（休息日），否则 `false`；前端不传、不存手动标记，旧 `entries.is_rest` 列保留不读不写。
 
-`EntryBrief` = `date, isRest, hasBody, taskCount`；`list_entries` 只返回区间内未删除的行，按日期升序，给周视图用。
+`EntryBrief` = `date, isRest, hasBody, taskCount`；`list_entries` 只返回区间内未删除的行，按日期升序，给周视图用；`isRest` 同样按 `!hasBody && taskCount == 0` 派生。
 
 `save_entry` 的副作用顺序固定：写 entries → 重新校验该日所有任务 → 返回最新状态。
 
@@ -319,7 +319,7 @@ struct AppError { code: String, message: String }
 
 - `meta.lastPlanDay` 记录最近一次**在当天**实际初始化的计划日。`get_plan` / `add_plan_item` 以逻辑今天调用时更新它；查看过去日期（`date != today`）不更新。
 - 今天首次初始化时，若 `lastPlanDay` 早于今天，就从该日复制未完成、未删除的计划项（carried=1）；`lastPlanDay` 不存在时退回“昨天”，兼容升级前的数据。
-- 中间没打开应用的日子不写 `plan_days`、不建计划行，日状态仍是「未记录」；继承直接跨过它们。
+- 中间没打开应用的日子不写 `plan_days`、不建计划行（没有正文与任务条目，按休息日处理）；继承直接跨过它们。
 - 某天实际打开但计划为空或被删空，`lastPlanDay` 仍更新到该日；次日从它继承 0 条，不再往前找，避免把已删除的旧任务复活。
 - 旧 `entries.plan` 文本迁移优先于继承；迁移时同样更新 `lastPlanDay`。
 
@@ -338,6 +338,8 @@ struct AppError { code: String, message: String }
 ```ts
 { start: number; end: number; text: string }
 ```
+
+M2 状态（2026-12-15）：已实现 `create_manual_task`、`delete_task`（软删除、幂等）与 `accept_task`；`accept_task` 在服务端按 UTF-16 半开区间切片正文，并把写入位置规范到首次出现处。`save_entry` 写完正文后在同一事务里重新校验当天 `source='ai'` 的任务：对不上原位置就置 `stale=1` 并保留，手动条目不参与校验。`extract_tasks` 仍留待 M4，`assign_task_thread` 留待 M5。前端「选中文字建任务」入口已于 v0.20 移除（前端也不再暴露 `acceptTask` 封装）；Rust 命令 `accept_task` 保留，供 M4 收下 AI 候选时使用。
 
 ### 4.3 主题线
 
@@ -450,7 +452,7 @@ struct AppError { code: String, message: String }
 
 | 路由 | 页面 | 内容 |
 |---|---|---|
-| `/` | 今天 | 完整：日期与休息开关、正文、今日计划（待办）、心情；任务区本轮移除（FR-02 延后） |
+| `/` | 今天 | 完整：日期与日期导航、正文、任务条目（M2）、今日计划（待办）、心情（在正文卡头部）；AI 提取入口留待 M4 |
 | `/week/:start?` | 周复盘 | 完整：四块 + 归线 + 原文挂线 |
 | `/threads` | 主题线 | 完整：列表、合并、归档 |
 | `/settings` | 设置 | 完整：日边界、AI 地址与模型、密钥、设备名、外观（跟随系统 / 浅色 / 暗色） |
@@ -461,15 +463,16 @@ Android 推迟，本期不建移动端路由与条件编译分支。将来做时
 
 ### 5.2 今天页
 
-自上而下：日期与日期导航（箭头 / 自绘月历 / 回今天）、休息开关 / 正文 / 今日计划（待办，7 栏）+ 心情（5 栏）。
+自上而下：日期与日期导航（箭头 / 自绘月历 / 回今天）、正文卡（头部左侧「今天」或「补写」，右上角心情五档，下方正文区）/ 任务条目卡 / 今日计划（待办）；正文卡、任务卡、计划卡纵向排列，任务卡与计划卡铺满整行，间距 16px。
 
 交互细则：
 
-- 日期导航支持前一天、后一天、日历选择和「回今天」。过去日期可补写；未来日期不可选；正文不显示占位文案，休息开关文案为「工作日 / 休息日」。
+- 日期导航支持前一天、后一天、日历选择和「回今天」。过去日期可补写；未来日期不可选；正文不显示占位文案。不再提供手动休息开关：当天正文与任务条目都为空时自动视为休息日（`isRest` 由后端派生）。
 - 切换日期前先保存当前记录：保存函数接收日期+正文+心情+计划（legacy 字段）的快照，不读取切换后的页面状态；保存失败则停在当前日期。
-- 正文失焦 800ms 后自动保存，写入 `save_entry`。切换日期或退出前强制保存一次。
-- 今日计划为待办列表：新增项当天用强调色，继承项中性色；勾选完成当天关闭，未完成项在下次实际打开计划时从最近一次计划日继承，跨过未记录日；每天只初始化一次（见 SPEC-002）。
-- 心情五档用本地内嵌的 Tabler Icons 单色表情图标（`mood-sad-2` / `mood-sad` / `mood-empty` / `mood-smile` / `mood-happy`，MIT，许可证随 `src/assets/icons/` 保留），选中为强调色；`aria-label` 与 `title` 保留文字档位。互斥单选，再次点击已取消。
+- 正文失焦 800ms 后自动保存，写入 `save_entry`。切换日期或退出前强制保存一次。界面不常驻显示「已保存 / 保存中」，仅保存失败时在正文卡内提示原因。心情点击后立即保存。
+- 今日计划为待办列表：新增项当天用强调色，继承项中性色；勾选完成当天关闭，未完成项在下次实际打开计划时从最近一次计划日继承，跨过未记录日；每天只初始化一次（见 SPEC-002）。计划条目之间留 7px 间隙，分隔线画在条目盒之间的空隙中央（上下各 3px），不贴在条目盒上；条目上下内边距 6px。
+- 任务条目卡位于正文卡下方、计划卡上方：输入框回车/加号新增手动条目并保持焦点；删除为软删除、不改正文。没有 entry 行的日期首次加任务时先创建空记录，因此可产生「仅任务」日。AI 来源条目在正文改动后失配时显示「原文已修改」并保留；手动条目永不失配。不再提供「将选中文字建为任务」的选区入口（v0.20 移除）。AI 提取按钮与候选高亮留待 M4。
+- 心情五档用本地内嵌的 Tabler Icons 单色表情图标（`mood-sad-2` / `mood-sad` / `mood-empty` / `mood-smile` / `mood-happy`，MIT，许可证随 `src/assets/icons/` 保留），选中为强调色；`aria-label` 与 `title` 保留文字档位。互斥单选，再次点击已取消；位于正文卡头部右侧，点击不触发正文聚焦。
 - 正文卡头部显示「今天」或蓝色「补写」徽标；点击正文/计划标题会聚焦对应输入；正文卡的分隔线在标题下方（整宽），输入区本身不再画下划线；「回今天」为图标按钮。
 - 计划回车后保持输入焦点，连续录入；提示文案不含「回车确认」。
 
@@ -662,7 +665,7 @@ else                                    → 并发修改
 计划：明天想把实验数据整理一下
 ```
 
-规则：休息日保留标记；未记录日不输出空节；`stale` 任务标注「原文已修改」；不写入任何日志、设备 id、路径。
+规则：休息日保留标记；没有任何记录行的日子不输出空节；`stale` 任务标注「原文已修改」；不写入任何日志、设备 id、路径。
 
 ### 8.2 JSON
 
@@ -674,9 +677,8 @@ else                                    → 并发修改
 
 | 场景 | 行为 |
 |---|---|
-| 正文为空且未标休息 | 允许保存，日状态为「未记录」，无提示 |
-| 正文为空且标了休息 | 日状态为「休息」，周视图计入休息天数 |
-| 只手动加了任务、没写正文 | 日状态为「仅任务」，正常参与周摘要 |
+| 正文与任务条目都为空 | 允许保存，自动视为休息日（无手动开关），无提示 |
+| 只手动加了任务、没写正文 | 日状态为「仅任务」，不算休息日，正常参与周摘要 |
 | 正文被改，任务位置失效 | 任务置 `stale`，保留文本，展示「原文已修改」 |
 | 同一天重复打开 | 读取同一行，永不新建 |
 | 跨零点持续输入 | 以打开编辑器时的逻辑日为准，中途不换天 |
@@ -701,18 +703,19 @@ else                                    → 并发修改
 - 子串校验：中文、emoji（代理对）、换行、重复出现取第一处、越界、空串。
 - UTF-16 偏移与 Rust `char` 偏移互转，含 4 字节字符。
 - 合并状态机：§7.3 六个分支逐条断言，含并发落败进 `conflict_copies`。
-- entries：插入/读取往返、同日第二次写入的 `version_id` / `base_version_id` / `seq`、非法日期与心情拒绝。
+- entries：插入/读取往返、同日第二次写入的 `version_id` / `base_version_id` / `seq`、非法日期与心情拒绝；休息日派生（正文与任务条目都为空为休息日，有正文或有任务条目即不是，删掉任务后回到休息日，`list_entries` 同样派生）。
 - list/delete：区间过滤、已删行排除、软删除幂等、同日再次写入复用原行并清空 `deleted_at`。
 - settings：空值默认、`theme` 的 `system` / `light` / `dark` 往返、非法主题拒绝；任务便签开关与 `stickyTop` 往返。
 - 便签布局：默认顶部 96px、左右/上下夹取、展开/收起外层尺寸，右/左/上三边吸附与最近边选择；下边不参与。
 - 导出：固定一组数据，比对生成的 Markdown 全文（golden 文件）。
 - 词频：停用词过滤、单字丢弃、专有名词保留。
 - 手动条目（`char_*` 为 NULL）不参与子串校验，正文改动后不被置 `stale`。
+- 任务条目（M2）：空正文可建手动条目并去空白；删除为软删除、幂等且不动正文；`accept_task` 按 UTF-16 切片（emoji 代理对）并取首次出现位置；改正文后 AI 条目标 `stale` 且保留、手动条目不 stale；越界/空选区/缺记录被拒。
 
 **前端**
 
 - 候选高亮的偏移在含 emoji 的正文里不偏位。
-- 心情取消选择、休息开关联动正文样式。
+- 心情取消选择并保存。
 - 周视图在 AI 报错时仍渲染本地块。
 - `src/api/entries.ts` / `settings.ts` 的 invoke 封装：命令名与 camelCase 参数，含 `list_entries` / `delete_entry` / `get_settings` / `set_settings`。
 - 主题迁移：库里的 `theme`（`system` / `light` / `dark`）优先，旧 localStorage 的浅色/暗色次之，最后默认 `system`。
@@ -724,6 +727,8 @@ else                                    → 并发修改
 - `src/api/sticky.ts`：命令名与 `enabled` / `collapsed` 参数；任务便签设置开关与两向 `plan-updated` 刷新（Rust 布局测试 + 前端 mock）。
 - `src/api/autostart.ts`：`get_autostart_enabled` / `set_autostart_enabled` 命令名与布尔参数。
 - 计划继承：跨未记录日从 `lastPlanDay` 继续；实际打开但删空的一天会阻断继续回溯；过去日期补看不更新 `lastPlanDay`。
+- `src/api/tasks.ts`：`create_manual_task` / `delete_task` 的命令名与 camelCase 参数（`entryId`、`taskId`）。
+- 今天页布局与交互（M2）：正文卡头部右上心情五档且不显示「已保存」；任务卡在正文卡与计划卡之间且三者同宽；计划间隔线不贴条目盒；任务手动输入回车、删除与 stale 标签；页面无休息开关与选区建任务按钮。
 
 **人工验证（Windows）**
 
@@ -747,7 +752,7 @@ else                                    → 并发修改
 |---|---|---|
 | M0 | 骨架：Tauri 窗口、`ping`、token、明暗切换 | 窗口起得来；ping 往返一次；切换即时生效且重开保留 |
 | M1 | 数据层、迁移、逻辑日、今天页读写、日期导航/补写、单实例、主题入库、list/delete | 能连续记三天，关掉重开内容都在；补写日期不串日；第二次启动只聚焦已有窗口 |
-| M2 | 任务条目：手动建、子串校验、`stale` 处理 | 改正文后旧任务标为失效而不是消失 |
+| M2 | 任务条目：手动建、子串校验、`stale` 处理（2026-12-15 完成） | 改正文后旧任务标为失效而不是消失 |
 | M3 | 周视图：本地四块、归线 | 不看原文能说出本周做了什么 |
 | M4 | AI：任务提取、周摘要、黑名单过滤 | 断网时全部功能仍可用，只缺自动部分 |
 | M5 | 主题线：创建、合并、归档、月度与年度 | 能查出一条线的完整生命周期 |
@@ -780,6 +785,8 @@ S-1、S-4 已在 v0.2 拍板（见上表）。以下三项来自 PRD 的待定�
 
 | 版本 | 日期 | 变更 |
 |---|---|---|
+| 0.20 | 2026-12-15 | 取消「将选中文字建为任务」的选区入口（frontend 移除选区监听、按钮与 `acceptTask` 封装；Rust `accept_task` 保留给 M4）。取消「工作日 / 休息日」手动开关：`save_entry` 不再接收 `isRest`，`EntryWithTasks.isRest` 与 `EntryBrief.isRest` 改为按「正文 `trim` 为空且无未删除任务条目」派生，旧 `entries.is_rest` 列保留不读不写；PRD FR-03 日状态收敛为休息（自动）/ 已记录 / 仅任务。`check:rs` 44、`check:web` 31 测试通过；WebView2 实测按钮与开关已消失、正文/空正文/仅任务/删除任务后的 `isRest` 派生与 `list_entries` 一致。 |
+| 0.19 | 2026-12-15 | M2 任务条目：新增 `domain/text.rs`（UTF-16 偏移换算、连续子串定位）、`db/tasks.rs` 与 `commands/tasks.rs`，注册 `accept_task` / `create_manual_task` / `delete_task`；`save_entry` 事务内重校验 AI 条目并置 `stale`（不删除），手动条目不过校验。今天页布局：取消常驻「已保存」，心情五档移入正文卡头部右上角；任务卡在正文下方、计划卡下移，两卡铺满整行；计划条目加 7px 间隔，分隔线画在盒间空隙（上下各 3px）并补 6px 纵向内边距。修心情/休息开关点击因未标脏导致不落库的问题。`check:rs` 43、`check:web` 32 测试通过；WebView2 实测布局、选区建任务、手动任务、仅任务日、AI 条目 stale 标签、删除与心情/休息入库。 |
 | 0.18 | 2026-12-03 | 托盘设置拆成两个独立控件：开机自启动开关、关闭主窗口时（隐藏到托盘 / 退出应用，默认 tray）。新增 `meta.closeAction` 与 `get_close_action` / `set_close_action`；关闭守卫按设置隐藏或退出，托盘菜单退出不受影响。`check:rs` 34、`check:web` 29；实测 exit 关闭进程退出、tray 关闭进程存活。 |
 | 0.17 | 2026-12-03 | 新增托盘与开机自启动（FR-12）：`tray-icon` feature、托盘菜单显示/退出、左键显示主窗口；关闭主窗口改为隐藏到托盘，`hide_main_window` + `quit_app`，托盘退出先 `flushSave` 再退出；设置页「开机自启动」写当前用户 Run 键 `--hidden`；主窗口 `visible:false` + 启动参数控制显示/隐藏。`check:rs` 33、`check:web` 27；实测关窗进程存活、托盘图标存在、Run 键写删、`--hidden` 启动。 |
 | 0.16 | 2026-12-03 | 计划继承跨未记录日：新增 `meta.lastPlanDay`，记录最近一次在当天实际初始化的计划日；今天首次初始化从它复制未完成项，没打开的日子不建 `plan_days`/计划行；实际打开但为空/删空则次日不回溯；过去日期补看不更新。存量数据把 12 月 1 日 2 条未完成项补入 12 月 3 日（库备份 `tidelog.sqlite3.bak-20261203-plan-repair`）。`check:rs` 33、`check:web` 25 测试通过。 |

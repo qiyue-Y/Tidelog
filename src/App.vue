@@ -5,7 +5,13 @@ import {
   listen,
   type UnlistenFn,
 } from "@tauri-apps/api/event";
-import { getEntry, getLogicalDate, saveEntry } from "./api/entries";
+import {
+  getEntry,
+  getLogicalDate,
+  saveEntry,
+  type TaskView,
+} from "./api/entries";
+import { createManualTask, deleteTask } from "./api/tasks";
 import {
   addPlanItem,
   deletePlanItem,
@@ -42,7 +48,6 @@ type EntrySnapshot = {
   body: string;
   mood: number | null;
   plan: string;
-  isRest: boolean;
 };
 
 const weekdays = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
@@ -66,9 +71,13 @@ const todayKey = ref("");
 const dateLabel = ref("—");
 const weekday = ref("");
 const dateYear = ref("");
-const isRest = ref(false);
 const mood = ref<number | null>(null);
 const bodyText = ref("");
+const entryId = ref<string | null>(null);
+const tasks = ref<TaskView[]>([]);
+const taskInput = ref("");
+const taskError = ref("");
+const taskAdding = ref(false);
 const planText = ref("");
 const planItems = ref<PlanItem[]>([]);
 const planInput = ref("");
@@ -77,6 +86,7 @@ const planAdding = ref(false);
 const view = ref<"today" | "settings">("today");
 const collapsed = ref(localStorage.getItem(SIDEBAR_KEY) === "1");
 const bodyEl = ref<HTMLElement | null>(null);
+const taskInputEl = ref<HTMLInputElement | null>(null);
 const planInputEl = ref<HTMLInputElement | null>(null);
 const loadState = ref<LoadState>("loading");
 const saveState = ref<SaveState>("idle");
@@ -110,6 +120,7 @@ let unlistenPlanUpdate: UnlistenFn | null = null;
 let unlistenTrayExit: UnlistenFn | null = null;
 let clockTimer: number | null = null;
 let lastCalendarDay = new Date().toDateString();
+let tasksEpoch = 0;
 
 const isToday = computed(
   () => !dateKey.value || dateKey.value === todayKey.value,
@@ -117,8 +128,7 @@ const isToday = computed(
 const dateMeta = computed(() =>
   [dateYear.value, weekday.value].filter(Boolean).join(" · "),
 );
-const restLabel = computed(() => (isRest.value ? "休息日" : "工作日"));
-const canPlanEdit = computed(
+const canEditDay = computed(
   () => loadState.value === "ready" && !dateBusy.value,
 );
 const canGoNext = computed(
@@ -130,16 +140,6 @@ const canNavigate = computed(
 const showLateHint = computed(
   () => clockHour.value < 4 && isToday.value && !!dateKey.value,
 );
-
-const saveLabel = computed(() => {
-  if (loadState.value === "loading") return "读取中…";
-  if (loadState.value === "error") return "读取失败";
-  if (saveState.value === "saving") return "保存中…";
-  if (saveState.value === "error") return "保存失败";
-  if (saveState.value === "pending") return "未保存";
-  if (saveState.value === "saved") return "已保存";
-  return "";
-});
 
 function formatDate(key: string): {
   label: string;
@@ -243,8 +243,12 @@ async function loadDate(date: string) {
     dateYear.value = formatted.year;
     bodyText.value = entry?.body ?? "";
     planText.value = entry?.plan ?? "";
-    isRest.value = entry?.isRest ?? false;
     mood.value = entry?.mood ? entry.mood - 1 : null;
+    entryId.value = entry?.id ?? null;
+    tasks.value = entry?.tasks ?? [];
+    taskInput.value = "";
+    taskError.value = "";
+    tasksEpoch += 1;
     if (bodyEl.value) bodyEl.value.innerText = bodyText.value;
 
     planInput.value = "";
@@ -316,7 +320,6 @@ function currentSnapshot(): EntrySnapshot {
     body: bodyText.value,
     mood: mood.value === null ? null : mood.value + 1,
     plan: planText.value,
-    isRest: isRest.value,
   };
 }
 
@@ -330,9 +333,14 @@ async function runSave() {
     const snapshot = pendingSave;
     pendingSave = null;
     saveState.value = "saving";
+    const epoch = tasksEpoch;
     try {
-      await saveEntry(snapshot);
+      const saved = await saveEntry(snapshot);
       saveState.value = "saved";
+      if (epoch === tasksEpoch && snapshot.date === dateKey.value) {
+        entryId.value = saved.id;
+        tasks.value = saved.tasks;
+      }
     } catch (error) {
       saveState.value = "error";
       saveError.value = errorMessage(error);
@@ -451,8 +459,77 @@ function focusEntry() {
 }
 
 function focusPlanInput() {
-  if (!canPlanEdit.value) return;
+  if (!canEditDay.value) return;
   planInputEl.value?.focus();
+}
+
+async function ensureEntryId(): Promise<string> {
+  if (entryId.value) return entryId.value;
+  const saved = await flushSave();
+  if (!saved) {
+    throw new Error(saveError.value || "当前记录保存失败");
+  }
+  if (entryId.value) return entryId.value;
+  const entry = await saveEntry(currentSnapshot());
+  if (entry.date === dateKey.value) {
+    entryId.value = entry.id;
+    tasks.value = entry.tasks;
+  }
+  return entry.id;
+}
+
+async function addManualTask(text: string) {
+  const trimmed = text.trim();
+  if (!trimmed) return;
+  if (!canEditDay.value || taskAdding.value) return;
+  const date = dateKey.value;
+  taskAdding.value = true;
+  taskError.value = "";
+  tasksEpoch += 1;
+  try {
+    const id = await ensureEntryId();
+    const task = await createManualTask(id, trimmed);
+    if (
+      date === dateKey.value &&
+      !tasks.value.some((entry) => entry.id === task.id)
+    ) {
+      tasks.value = [...tasks.value, task];
+    }
+    taskInput.value = "";
+  } catch (error) {
+    taskError.value = `任务保存失败：${errorMessage(error)}`;
+  } finally {
+    taskAdding.value = false;
+    taskInputEl.value?.focus();
+  }
+}
+
+function submitTaskItem() {
+  const text = taskInput.value.trim();
+  if (!text) {
+    taskInputEl.value?.focus();
+    return;
+  }
+  void addManualTask(text);
+}
+
+function onTaskKeydown(event: KeyboardEvent) {
+  if (event.isComposing) return;
+  if (event.key !== "Enter") return;
+  event.preventDefault();
+  submitTaskItem();
+}
+
+async function removeTaskItem(task: TaskView) {
+  if (!canEditDay.value) return;
+  taskError.value = "";
+  tasksEpoch += 1;
+  try {
+    await deleteTask(task.id);
+    tasks.value = tasks.value.filter((entry) => entry.id !== task.id);
+  } catch (error) {
+    taskError.value = `任务删除失败：${errorMessage(error)}`;
+  }
 }
 
 async function submitPlanItem() {
@@ -461,7 +538,7 @@ async function submitPlanItem() {
     planInputEl.value?.focus();
     return;
   }
-  if (!canPlanEdit.value || planAdding.value) return;
+  if (!canEditDay.value || planAdding.value) return;
   const date = dateKey.value;
   planAdding.value = true;
   planError.value = "";
@@ -646,14 +723,14 @@ async function setupTrayExit() {
   }
 }
 
-function toggleRest() {
-  isRest.value = !isRest.value;
+function saveNow() {
+  dirty = true;
   void flushSave();
 }
 
 function pickMood(index: number) {
   mood.value = mood.value === index ? null : index;
-  void flushSave();
+  saveNow();
 }
 
 function beforeUnload() {
@@ -837,21 +914,6 @@ onBeforeUnmount(() => {
                 </svg>
               </button>
             </div>
-            <div class="day-actions">
-              <button
-                id="rest"
-                class="switch"
-                role="switch"
-                type="button"
-                :aria-checked="isRest"
-                :disabled="loadState !== 'ready' || dateBusy"
-                :title="loadState === 'ready' ? '切换工作日 / 休息日' : '正在读取记录'"
-                @click="toggleRest"
-              >
-                <span class="track"></span>
-                <span>{{ restLabel }}</span>
-              </button>
-            </div>
           </div>
 
           <p v-if="showLateHint" class="late-hint" role="status">
@@ -870,15 +932,31 @@ onBeforeUnmount(() => {
             <div class="card-head entry-head" @click="focusEntry">
               <span v-if="isToday" class="label">今天</span>
               <span v-else-if="dateKey" class="backfill-badge">补写</span>
-              <span class="save-state" :class="saveState" :title="saveError">
-                {{ saveLabel }}
-              </span>
+              <div
+                class="mood entry-mood"
+                role="radiogroup"
+                aria-label="今天的心情"
+                @click.stop
+              >
+                <button
+                  v-for="(item, index) in moods"
+                  :key="item"
+                  type="button"
+                  role="radio"
+                  :aria-checked="mood === index"
+                  :aria-label="item"
+                  :title="item"
+                  :disabled="loadState !== 'ready' || dateBusy"
+                  @click="pickMood(index)"
+                >
+                  <MoodFace :level="index" />
+                </button>
+              </div>
             </div>
             <div class="entry-field">
               <div
                 ref="bodyEl"
                 class="body"
-                :class="{ rest: isRest }"
                 :contenteditable="loadState === 'ready' && !dateBusy"
                 spellcheck="false"
                 role="textbox"
@@ -893,7 +971,61 @@ onBeforeUnmount(() => {
             </p>
           </section>
 
-          <div class="grid">
+          <div class="stack">
+            <section class="card task-card">
+              <div class="card-head task-head">
+                <span class="label">任务</span>
+              </div>
+              <div class="task-list" role="list">
+                <div
+                  v-for="task in tasks"
+                  :key="task.id"
+                  class="task-item"
+                  :class="{ stale: task.stale }"
+                  role="listitem"
+                >
+                  <span class="task-text">{{ task.text }}</span>
+                  <span v-if="task.stale" class="task-stale">原文已修改</span>
+                  <button
+                    class="task-del"
+                    type="button"
+                    aria-label="删除任务条目"
+                    :disabled="!canEditDay"
+                    @click="removeTaskItem(task)"
+                  >
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M6 6l12 12M18 6L6 18" />
+                    </svg>
+                  </button>
+                </div>
+              </div>
+              <div class="task-add">
+                <button
+                  class="task-add-icon"
+                  type="button"
+                  aria-label="添加任务条目"
+                  :disabled="!canEditDay || taskAdding"
+                  @click="submitTaskItem"
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M12 5v14M5 12h14" />
+                  </svg>
+                </button>
+                <input
+                  ref="taskInputEl"
+                  v-model="taskInput"
+                  class="task-input"
+                  type="text"
+                  placeholder="添加任务条目"
+                  :disabled="!canEditDay"
+                  @keydown="onTaskKeydown"
+                />
+              </div>
+              <p v-if="taskError" class="task-error" role="status">
+                {{ taskError }}
+              </p>
+            </section>
+
             <section class="card plan-card">
               <div class="card-head" @click="focusPlanInput"><span class="label">计划</span></div>
               <div class="plan-list" role="list">
@@ -910,7 +1042,7 @@ onBeforeUnmount(() => {
                     role="checkbox"
                     :aria-checked="item.done"
                     :aria-label="item.text"
-                    :disabled="!canPlanEdit"
+                    :disabled="!canEditDay"
                     @click="togglePlanItem(item)"
                   >
                     <svg v-if="item.done" viewBox="0 0 24 24" aria-hidden="true">
@@ -922,7 +1054,7 @@ onBeforeUnmount(() => {
                     class="plan-del"
                     type="button"
                     aria-label="删除任务"
-                    :disabled="!canPlanEdit"
+                    :disabled="!canEditDay"
                     @click="removePlanItem(item)"
                   >
                     <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -936,7 +1068,7 @@ onBeforeUnmount(() => {
                   class="plan-add-icon"
                   type="button"
                   aria-label="添加计划"
-                  :disabled="!canPlanEdit || planAdding"
+                  :disabled="!canEditDay || planAdding"
                   @click="submitPlanItem"
                 >
                   <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -950,30 +1082,11 @@ onBeforeUnmount(() => {
                   type="text"
                   maxlength="140"
                   placeholder="添加今天的任务"
-                  :disabled="!canPlanEdit"
+                  :disabled="!canEditDay"
                   @keydown="onPlanKeydown"
                 />
               </div>
               <p v-if="planError" class="plan-error" role="status">{{ planError }}</p>
-            </section>
-
-            <section class="card mood-card">
-              <div class="card-head"><span class="label">心情</span></div>
-              <div class="mood" role="radiogroup" aria-label="今天的心情">
-                <button
-                  v-for="(item, index) in moods"
-                  :key="item"
-                  type="button"
-                  role="radio"
-                  :aria-checked="mood === index"
-                  :aria-label="item"
-                  :title="item"
-                  :disabled="loadState !== 'ready' || dateBusy"
-                  @click="pickMood(index)"
-                >
-                  <MoodFace :level="index" />
-                </button>
-              </div>
             </section>
           </div>
         </div>
@@ -1311,12 +1424,6 @@ onBeforeUnmount(() => {
   padding: 3px 10px;
   white-space: nowrap;
 }
-.day-actions {
-  margin-left: auto;
-  display: flex;
-  align-items: center;
-  gap: 16px;
-}
 .late-hint {
   margin: -8px 0 16px;
   padding: 8px 12px;
@@ -1354,14 +1461,6 @@ html[data-theme="dark"] .load-error { color: #ff8a80; }
   gap: 8px;
   margin-bottom: 12px;
 }
-.save-state {
-  margin-left: auto;
-  font-size: var(--text-small);
-  color: var(--muted);
-}
-.save-state.saving { color: var(--accent); }
-.save-state.error { color: #b42318; }
-html[data-theme="dark"] .save-state.error { color: #ff8a80; }
 
 .entry { padding: 22px 26px 20px; }
 .entry-head {
@@ -1387,7 +1486,6 @@ html[data-theme="dark"] .save-state.error { color: #ff8a80; }
   max-width: 62ch;
   transition: color 0.18s ease;
 }
-.body.rest { color: var(--muted); }
 .save-error {
   margin: 10px 0 0;
   font-size: var(--text-small);
@@ -1396,16 +1494,15 @@ html[data-theme="dark"] .save-state.error { color: #ff8a80; }
 }
 html[data-theme="dark"] .save-error { color: #ff8a80; }
 
-.grid {
-  display: grid;
-  grid-template-columns: repeat(12, 1fr);
+.stack {
+  display: flex;
+  flex-direction: column;
   gap: 16px;
   margin-top: 16px;
-  align-items: start;
 }
-.plan-card { grid-column: span 7; padding: 18px 22px 16px; }
+.task-card,
+.plan-card { padding: 18px 22px 16px; }
 .plan-card .card-head { cursor: pointer; }
-.mood-card { grid-column: span 5; padding: 18px 22px 20px; }
 
 .mood {
   display: grid;
@@ -1442,26 +1539,49 @@ html[data-theme="dark"] .save-error { color: #ff8a80; }
 html[data-theme="dark"] .mood button[aria-checked="true"] {
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
 }
+.entry-mood {
+  margin-left: auto;
+  margin-top: 0;
+  grid-template-columns: repeat(5, 34px);
+  gap: 3px;
+  padding: 3px;
+  border-radius: 10px;
+}
+.entry-mood button {
+  width: 34px;
+  height: 30px;
+  border-radius: 8px;
+}
 
 .plan-list {
   display: flex;
   flex-direction: column;
+  gap: 7px;
 }
 .plan-item {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 10px;
   min-height: 44px;
   margin: 0 -8px;
-  padding: 0 8px;
-  border-bottom: 1px solid var(--line-soft);
+  padding: 6px 8px;
   border-radius: 8px;
   transition: background-color 0.12s ease;
+}
+.plan-item + .plan-item::before,
+.task-item + .task-item::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -4px;
+  height: 1px;
+  background: var(--line-soft);
 }
 .plan-item:hover {
   background: color-mix(in srgb, var(--ink) 3%, transparent);
 }
-.plan-item:last-child { border-bottom: 0; }
 .plan-check {
   width: 18px;
   height: 18px;
@@ -1505,7 +1625,42 @@ html[data-theme="dark"] .mood button[aria-checked="true"] {
   text-decoration: line-through;
   text-decoration-thickness: 1px;
 }
-.plan-del {
+.task-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.task-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  margin: 0 -8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  transition: background-color 0.12s ease;
+}
+.task-item:hover {
+  background: color-mix(in srgb, var(--ink) 3%, transparent);
+}
+.task-text {
+  flex: 1;
+  min-width: 0;
+  font-size: 16px;
+  line-height: 1.5;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.task-item.stale .task-text { color: var(--muted); }
+.task-stale {
+  flex: none;
+  font-size: var(--text-small);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.plan-del,
+.task-del {
   width: 26px;
   height: 26px;
   flex: none;
@@ -1520,7 +1675,8 @@ html[data-theme="dark"] .mood button[aria-checked="true"] {
   opacity: 0;
   transition: opacity 0.12s ease, background-color 0.12s ease, color 0.12s ease;
 }
-.plan-del svg {
+.plan-del svg,
+.task-del svg {
   width: 14px;
   height: 14px;
   stroke: currentColor;
@@ -1529,10 +1685,15 @@ html[data-theme="dark"] .mood button[aria-checked="true"] {
   stroke-linecap: round;
 }
 .plan-item:hover .plan-del,
-.plan-del:focus-visible { opacity: 1; }
-.plan-del:hover { background: var(--accent-softer); color: var(--ink); }
-.plan-del:disabled { cursor: not-allowed; }
-.plan-add {
+.task-item:hover .task-del,
+.plan-del:focus-visible,
+.task-del:focus-visible { opacity: 1; }
+.plan-del:hover,
+.task-del:hover { background: var(--accent-softer); color: var(--ink); }
+.plan-del:disabled,
+.task-del:disabled { cursor: not-allowed; }
+.plan-add,
+.task-add {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1540,7 +1701,8 @@ html[data-theme="dark"] .mood button[aria-checked="true"] {
   padding-top: 10px;
   border-top: 1px solid var(--line-soft);
 }
-.plan-add-icon {
+.plan-add-icon,
+.task-add-icon {
   width: 26px;
   height: 26px;
   flex: none;
@@ -1554,7 +1716,8 @@ html[data-theme="dark"] .mood button[aria-checked="true"] {
   cursor: pointer;
   transition: background-color 0.12s ease, color 0.12s ease;
 }
-.plan-add-icon svg {
+.plan-add-icon svg,
+.task-add-icon svg {
   width: 16px;
   height: 16px;
   stroke: currentColor;
@@ -1562,12 +1725,15 @@ html[data-theme="dark"] .mood button[aria-checked="true"] {
   stroke-width: 1.7;
   stroke-linecap: round;
 }
-.plan-add-icon:hover:not(:disabled) {
+.plan-add-icon:hover:not(:disabled),
+.task-add-icon:hover:not(:disabled) {
   background: var(--accent-softer);
   color: var(--ink);
 }
-.plan-add-icon:disabled { cursor: not-allowed; opacity: 0.5; }
-.plan-input {
+.plan-add-icon:disabled,
+.task-add-icon:disabled { cursor: not-allowed; opacity: 0.5; }
+.plan-input,
+.task-input {
   flex: 1;
   min-width: 0;
   border: 0;
@@ -1578,16 +1744,21 @@ html[data-theme="dark"] .mood button[aria-checked="true"] {
   font-size: 16px;
   color: var(--ink);
 }
-.plan-input::placeholder { color: var(--muted); }
-.plan-input:disabled { cursor: not-allowed; opacity: 0.6; }
-.plan-error {
+.plan-input::placeholder,
+.task-input::placeholder { color: var(--muted); }
+.plan-input:disabled,
+.task-input:disabled { cursor: not-allowed; opacity: 0.6; }
+.plan-error,
+.task-error {
   margin: 8px 0 0;
   font-size: var(--text-small);
   line-height: 1.6;
   color: #b42318;
 }
-html[data-theme="dark"] .plan-error { color: #ff8a80; }
-.plan-card:focus-within {
+html[data-theme="dark"] .plan-error,
+html[data-theme="dark"] .task-error { color: #ff8a80; }
+.plan-card:focus-within,
+.task-card:focus-within {
   border-color: color-mix(in srgb, var(--accent) 35%, var(--line));
 }
 

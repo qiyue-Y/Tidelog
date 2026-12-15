@@ -497,7 +497,7 @@ mod tests {
     #[test]
     fn legacy_plan_text_is_migrated_once() {
         let db = Db::open_in_memory().unwrap();
-        db.save_entry(TODAY, "正文", Some(3), "写报告\n\n  读论文  ", false)
+        db.save_entry(TODAY, "正文", Some(3), "写报告\n\n  读论文  ")
             .unwrap();
 
         let items = db.get_plan_with_today(TODAY, TODAY).unwrap();
@@ -524,7 +524,7 @@ mod tests {
     #[test]
     fn legacy_text_disables_same_day_inheritance() {
         let db = db_with_yesterday_items();
-        db.save_entry(TODAY, "", None, "本地安排", false).unwrap();
+        db.save_entry(TODAY, "", None, "本地安排").unwrap();
 
         let items = db.get_plan_with_today(TODAY, TODAY).unwrap();
         assert_eq!(items.len(), 1);

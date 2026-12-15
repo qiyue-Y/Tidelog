@@ -13,7 +13,6 @@ export interface Entry {
   date: string;
   body: string;
   mood: number | null;
-  isRest: boolean;
   plan: string;
   tasks: TaskView[];
 }
@@ -30,7 +29,6 @@ export interface SaveEntryInput extends Record<string, unknown> {
   body: string;
   mood: number | null;
   plan: string;
-  isRest: boolean;
 }
 
 export interface LogicalDate {

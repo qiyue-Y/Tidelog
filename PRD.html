@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Tidelog 产品需求文档 v0.12</title>
+<title>Tidelog 产品需求文档 v0.14</title>
 <style>
 :root{
   --paper:#FBFAF8;
@@ -79,19 +79,12 @@ tr:last-child td{border-bottom:1px solid var(--line)}
 .d-date{font-size:14px;font-weight:600}
 textarea,input[type=text]{width:100%;border:1px solid var(--line);background:var(--paper);padding:12px 14px;font-family:var(--sans);font-size:14px;line-height:1.7;color:var(--ink);border-radius:2px;resize:vertical}
 textarea:focus,input:focus,button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
-textarea.rest{color:var(--faint);background:#FAFAF8}
 .d-row{display:flex;align-items:center;gap:14px;margin-top:14px;flex-wrap:wrap}
 .d-label{font-size:12px;color:var(--muted);width:32px;flex:none}
 .d-row input[type=text]{flex:1;width:auto;min-width:0}
 .mood{display:flex;gap:6px;flex-wrap:wrap}
 .mood button{font-family:var(--sans);font-size:12px;padding:4px 12px;border:1px solid var(--line);background:var(--panel);color:var(--muted);border-radius:999px;cursor:pointer}
 .mood button[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:#fff}
-.switch{display:inline-flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;user-select:none}
-.switch input{position:absolute;opacity:0;width:0;height:0}
-.track{width:34px;height:18px;border-radius:999px;background:#DCD8D1;position:relative;transition:background .15s}
-.track::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:#fff;transition:transform .15s}
-.switch input:checked + .track{background:var(--accent)}
-.switch input:checked + .track::after{transform:translateX(16px)}
 .btn{font-family:var(--sans);font-size:13px;padding:7px 16px;border:1px solid var(--ink);background:var(--ink);color:#fff;border-radius:2px;cursor:pointer;margin-top:16px}
 .btn.ghost{background:transparent;color:var(--ink)}
 .cands{display:flex;flex-direction:column;gap:8px;margin-top:16px}
@@ -105,8 +98,6 @@ textarea.rest{color:var(--faint);background:#FAFAF8}
 .tasks .empty{font-size:12px;color:var(--faint)}
 .task{display:flex;gap:8px;align-items:baseline;font-size:13px;padding:4px 0}
 .task::before{content:"—";color:var(--accent)}
-.rest-badge{display:none;font-size:11px;background:var(--accent-soft);color:var(--accent);border-radius:999px;padding:2px 10px}
-.rest-badge.on{display:inline-block}
 
 /* week demo */
 .week{display:grid;grid-template-columns:1.35fr 1fr;gap:22px;margin-top:16px}
@@ -149,13 +140,13 @@ textarea.rest{color:var(--faint);background:#FAFAF8}
 
 <main>
 <header>
-  <div class="kicker">Product Requirements · v0.12</div>
+  <div class="kicker">Product Requirements · v0.14</div>
   <h1>Tidelog</h1>
   <p class="lede">个人日记与复盘应用。日记照常自由地写，复盘只做短的评述；两者并行，互不吞并。每周一次压缩，每一条反复出现的问题沿时间累积成一条线。</p>
   <div class="meta">
     <span><b>使用者</b> 作者本人（单用户）</span>
     <span><b>平台</b> Windows 桌面（Android 推迟）</span>
-    <span><b>日期</b> 2026-11-04 · 修订 2026-11-29</span>
+    <span><b>日期</b> 2026-11-04 · 修订 2026-12-15</span>
     <span><b>状态</b> 已确认</span>
   </div>
 </header>
@@ -175,7 +166,7 @@ textarea.rest{color:var(--faint);background:#FAFAF8}
 
 <ul>
   <li>打开周复盘页，不翻原文就能说清这一周做了什么。</li>
-  <li>某天没写、或主动选择休息，不会让记录中断，也不会变成欠账。</li>
+  <li>某天没写，不会让记录中断，也不会变成欠账。</li>
   <li>一年后打开年度页，能指出某个问题第一次出现和最近一次出现的时间。</li>
 </ul>
 
@@ -281,10 +272,9 @@ textarea.rest{color:var(--faint);background:#FAFAF8}
 <table>
   <thead><tr><th style="width:18%">对象</th><th style="width:30%">状态</th><th>进入条件与说明</th></tr></thead>
   <tbody>
-    <tr><td rowspan="4">日记录</td><td>未记录</td><td>当天没有任何正文、心情、任务、计划。</td></tr>
-    <tr><td>休息</td><td>使用者主动标记。仍可写一句话，但不再要求填写。</td></tr>
-    <tr><td>已记录</td><td>有正文、心情或任务中的任意一项。</td></tr>
-    <tr><td>仅任务</td><td>未写正文，直接手动添加了任务条目。条目文本由使用者输入，不要求在正文中定位。<span class="tag">决策</span><span class="tag">v0.2</span></td></tr>
+    <tr><td rowspan="3">日记录</td><td>休息</td><td>当天正文与任务条目都为空，自动判定，无需手动标记。</td></tr>
+    <tr><td>已记录</td><td>有正文或任务条目中的任意一项。</td></tr>
+    <tr><td>仅任务</td><td>未写正文，直接手动添加了任务条目。条目文本由使用者输入，不要求在正文中定位。不算休息日。<span class="tag">决策</span><span class="tag">v0.2</span></td></tr>
     <tr><td rowspan="3">主题线</td><td>活跃</td><td>最近 30 天内有提及。<span class="tag tbd">阈值待定</span></td></tr>
     <tr><td>休眠</td><td>超过 30 天未提及。仅影响显示排序，不自动归档。<span class="tag tbd">阈值待定</span></td></tr>
     <tr><td>已归档</td><td>使用者手动归档，通常是事件线结束之后。</td></tr>
@@ -314,7 +304,7 @@ textarea.rest{color:var(--faint);background:#FAFAF8}
   </tbody>
 </table>
 
-<p><strong>布局。</strong>打开应用默认落在今天。左侧栏可折叠为图标栏；主区顶部是日期和日期导航（前一天 / 后一天、日历选择、回今天）；中间一块自由文本区，不显示占位文案；下方左侧是今日计划（待办），右侧是心情；休息开关在日期行右侧。</p>
+<p><strong>布局。</strong>打开应用默认落在今天。左侧栏可折叠为图标栏；主区顶部是日期和日期导航（前一天 / 后一天、日历选择、回今天）；正文卡头部左侧是「今天」/「补写」，右上角是五档心情，下方是自由文本区；正文卡下面依次是任务条目区与今日计划（待办），两块卡片都铺满整行。保存状态不常驻显示，保存失败时在正文卡内提示。</p>
 
 <table>
   <thead><tr><th style="width:24%">区域</th><th>规则</th></tr></thead>
@@ -323,14 +313,14 @@ textarea.rest{color:var(--faint);background:#FAFAF8}
     <tr><td>正文</td><td>可空。一段自由文本，长度不设上限，但不鼓励写长。不做字数统计、不做写作提示。</td></tr>
     <tr><td>心情</td><td>五档：很低 / 偏低 / 一般 / 不错 / 很好，用单色表情图标呈现（悬停与读屏保留文字档位）。可空。选填不构成任何「今日评分」。</td></tr>
     <tr><td>今日计划</td><td>今天的待办列表，可空。每条可手动勾选完成，完成项当天显示为已关闭；新增项与继承项当天用颜色区分，次日全部同色。<strong>没有完成率、逾期或累计统计；完成项次日不再继承，未完成项在下次实际打开计划时带入。没打开应用的日子算「未记录日」，不建计划行，未完成项从最近一次实际打开的计划日继续带入。</strong></td></tr>
-    <tr><td>工作日 / 休息日</td><td>开关，两档文案固定为「工作日」「休息日」。切到休息日后正文区变淡，仍可写一句话。这天的记录不会被视作中断。</td></tr>
+    <tr><td>休息日</td><td>不再提供手动开关。当天正文与任务条目都为空时自动视为休息日，不算中断，不提示、不要求填写。</td></tr>
   </tbody>
 </table>
 
 <p><strong>处理规则。</strong></p>
 <ul>
   <li>同一天再次打开是继续编辑，永不产生第二条记录。</li>
-  <li>过去日期可以补写；打开过去日期时，正文、心情、今日计划、休息都按该日读取和保存。</li>
+  <li>过去日期可以补写；打开过去日期时，正文、心情、今日计划都按该日读取和保存。</li>
   <li>保存是自动的，没有保存按钮；切换日期或退出前先保存当前记录。保存失败时停在当前日期，不把旧内容写到新日期。</li>
   <li>一天的边界默认在凌晨 04:00。00:00–03:59 写下的内容计入前一天，以适配熬夜场景。<span class="tag">决策</span><span class="tag tbd">具体时刻待定</span></li>
   <li>日期与边界时间均按设备本地时区计算，不联网校时。</li>
@@ -342,12 +332,7 @@ textarea.rest{color:var(--faint);background:#FAFAF8}
   <div class="demo-bar"><span>界面示意 · FR-01 / FR-02（任务区为后续轮次）</span><span class="live">可直接操作</span></div>
   <div class="demo-body">
     <div class="d-head">
-      <div class="d-date">2026年11月4日 · 周三 <span class="rest-badge" id="restBadge">休息日</span></div>
-      <label class="switch">
-        <input type="checkbox" id="restToggle">
-        <span class="track"></span>
-        <span class="switch-label">工作日 / 休息日</span>
-      </label>
+      <div class="d-date">2026年11月4日 · 周三</div>
     </div>
     <textarea id="entryText" rows="4"></textarea>
     <div class="d-row">
@@ -372,14 +357,14 @@ textarea.rest{color:var(--faint);background:#FAFAF8}
 
 <p><strong>异常与边界。</strong></p>
 <ul>
-  <li>正文为空、心情未选、计划为空、也打开了「休息」——允许保存，这天就是休息日。</li>
-  <li>正文为空、也未标记休息——允许保存为「未记录」，不提示、不阻止。</li>
+  <li>正文与任务条目都为空——允许保存，自动视为休息日，不提示、不阻止。</li>
+  <li>只添加了任务条目、没写正文——日状态为「仅任务」，不算休息日。</li>
   <li>跨零点正在输入：以进入输入时的日期为准，不中途换天。</li>
 </ul>
 
 <h3>FR-02 任务提取 <span class="id">P0</span></h3>
 
-<p><strong>本轮状态。</strong>今天页暂不提供「提取任务」入口（未接入 AI）；任务对象与数据保留，后续轮次恢复。</p>
+<p><strong>本轮状态。</strong>任务条目区已恢复在正文下方、计划区上方，铺满整行：可手动输入任务条目、删除条目；AI 来源条目与正文对不上时标「原文已修改」但保留。「提取任务」按钮仍未接入 AI，等后续 AI 轮次提供。<span class="tag">v0.14</span></p>
 
 <p><strong>用途。</strong>把正文里「做成了什么」摘出来，成为可被周复盘引用、可被主题线关联的最小单位。</p>
 
@@ -389,8 +374,9 @@ textarea.rest{color:var(--faint);background:#FAFAF8}
 <ul>
   <li>提取结果必须是正文中的<strong>连续子串</strong>，并带回在正文中的起止位置。不允许改写、合并、概括、补全，也不允许生成正文里没有的句子。</li>
   <li>正文中以高亮标出候选片段，每个片段配「收下 / 忽略」两个动作。未点击视为未收下，不产生任务条目。</li>
-  <li>使用者可直接选中正文中的任意一段文字，手动建为任务条目。手动条目的来源标记为「手动」。</li>
+  <li>使用者可直接输入任务文本，不要求正文里有对应文字（正文为空时即为「仅任务」日）。手动条目的来源标记为「手动」，正文改动不会让它失效。<span class="tag">v0.14</span></li>
   <li>删除一条任务条目只删除这条条目本身，不修改正文原文。</li>
+  <li>AI 来源条目的文本必须是正文连续子串；正文改动后对不上原文时置为失效，保留条目并显示「原文已修改」，可手动重建或删除。</li>
 </ul>
 
 <div class="note"><p><strong>为什么坚持「必须是原文子串」。</strong>如果 AI 把「改完第三章文献综述，顺手把引用格式统一了一下」改写成「完成了文献综述修改」，使用者就无法判断摘得对不对，几次之后就不会再信任这个功能，最后仍然手填。可溯源是它被长期使用的前提。</p></div>
@@ -399,26 +385,25 @@ textarea.rest{color:var(--faint);background:#FAFAF8}
 
 <p><strong>异常。</strong></p>
 <ul>
-  <li>AI 不可用：按钮置灰并提示「暂时无法自动提取，可手动选取」，手动建条目的入口始终可用。</li>
+  <li>AI 不可用：按钮置灰并提示「暂时无法自动提取，可手动填写」，手动建条目的入口始终可用。</li>
   <li>AI 返回的片段在正文中找不到对应位置：整条丢弃，不提示技术细节，只显示「未能提取」。</li>
   <li>当天未记录或正文为空：不执行提取。</li>
 </ul>
 
 <h3>FR-03 日状态与空态语义 <span class="id">P0</span></h3>
 
-<p><strong>用途。</strong>让「那天没记」和「那天我选择了休息」在数据上分开。否则一个月后出现大量空白，无法判断是中断还是无话可说。</p>
+<p><strong>用途。</strong>让没有正文与任务条目的日子自动成为「休息日」，不必手工标记；否则一个月后出现大量空白，无法判断是中断还是无话可说。</p>
 
 <table>
   <thead><tr><th style="width:22%">状态</th><th style="width:30%">产生方式</th><th>在周复盘中的呈现</th></tr></thead>
   <tbody>
-    <tr><td>休息</td><td>使用者主动打开开关</td><td>显示为「休息」条目，计入本周天数，不计入任务数</td></tr>
-    <tr><td>已记录</td><td>有正文 / 心情 / 任务</td><td>正常参与压缩</td></tr>
+    <tr><td>休息</td><td>当天正文与任务条目都为空，自动判定（无手动开关）</td><td>显示为「休息」条目，计入本周天数，不计入任务数</td></tr>
+    <tr><td>已记录</td><td>有正文或任务条目</td><td>正常参与压缩</td></tr>
     <tr><td>仅任务</td><td>只手动加了任务条目</td><td>正常参与压缩，但压缩时只有任务、没有评述</td></tr>
-    <tr><td>未记录</td><td>以上都没有</td><td>单独列出天数，不与「休息」合并，不做任何解读</td></tr>
   </tbody>
 </table>
 
-<p>「未记录」不产生任何提示、红点或补记引导。</p>
+<p>休息日不产生任何提示、红点或补记引导。</p>
 
 <h3>FR-04 周复盘 <span class="id">P0</span></h3>
 
@@ -502,7 +487,7 @@ textarea.rest{color:var(--faint);background:#FAFAF8}
 
 <p><strong>异常。</strong></p>
 <ul>
-  <li>本周只有休息日和未记录日：生成一条如实描述，不编造内容。</li>
+  <li>本周只有休息日：生成一条如实描述，不编造内容。</li>
   <li>AI 不可用：只有 ① 空缺并提示「可手动填写」；③ 由本地分词计算，② 与 ④ 由本地数据渲染，三块照常。<span class="tag">v0.2</span></li>
   <li>周中打开：显示截至当前的部分摘要，标注「本周尚未结束」。</li>
 </ul>
@@ -685,11 +670,11 @@ textarea.rest{color:var(--faint);background:#FAFAF8}
     </tr>
     <tr>
       <td class="id">R-2</td><td>没有「未完成」负债</td>
-      <td>全应用不存在完成率、逾期或累计待办。今日计划只当天有效：完成项当天关闭、次日不继承；未完成项在下次实际打开计划时带入，跨过没打开应用的日子（这些日子算「未记录日」，不建计划行），但不计入任何统计。某天实际打开但计划为空或删空，则次日不再往前找。计划不是任务系统的一部分，也不出现在周摘要的计数里。</td>
+      <td>全应用不存在完成率、逾期或累计待办。今日计划只当天有效：完成项当天关闭、次日不继承；未完成项在下次实际打开计划时带入，跨过没打开应用的日子（这些日子不建计划行），但不计入任何统计。某天实际打开但计划为空或删空，则次日不再往前找。计划不是任务系统的一部分，也不出现在周摘要的计数里。</td>
     </tr>
     <tr>
-      <td class="id">R-3</td><td>四种日状态</td>
-      <td>休息 / 已记录 / 仅任务 / 未记录。周复盘中四种呈现不同，「未记录」不与「休息」合并。</td>
+      <td class="id">R-3</td><td>三种日状态</td>
+      <td>休息 / 已记录 / 仅任务。当天正文与任务条目都为空即自动为休息日，无需手动标记。</td>
     </tr>
     <tr>
       <td class="id">R-4</td><td>可溯源</td>
@@ -752,6 +737,20 @@ textarea.rest{color:var(--faint);background:#FAFAF8}
 <table>
   <thead><tr><th style="width:10%">版本</th><th style="width:16%">日期</th><th>变更</th></tr></thead>
   <tbody>
+    <tr>
+      <td>v0.14</td>
+      <td>2026-12-15</td>
+      <td>
+        取消「将选中文字建为任务」的选区入口，任务条目改为仅手动输入与删除；取消「工作日 / 休息日」手动开关，当天正文与任务条目都为空时自动视为休息日，不再单独区分「未记录」。
+      </td>
+    </tr>
+    <tr>
+      <td>v0.13</td>
+      <td>2026-12-15</td>
+      <td>
+        任务条目 M2 落地：今天页恢复任务区（正文下方、计划区上方，两块卡片铺满整行）；可手动输入任务条目、从正文选区建任务、删除条目，仅任务日可用；AI 来源条目子串校验与正文改动后的失效标记。布局调整：取消界面上常驻的「已保存」文字，心情五档挪进正文卡右上角，计划条目之间补呼吸间距。
+      </td>
+    </tr>
     <tr>
       <td>v0.12</td>
       <td>2026-12-03</td>
@@ -861,16 +860,7 @@ textarea.rest{color:var(--faint);background:#FAFAF8}
     });
   }
 
-  // rest toggle
-  var rest = root.getElementById('restToggle');
-  var badge = root.getElementById('restBadge');
   var ta = root.getElementById('entryText');
-  if (rest && ta) {
-    rest.addEventListener('change', function(){
-      ta.classList.toggle('rest', rest.checked);
-      badge.classList.toggle('on', rest.checked);
-    });
-  }
 
   // task extraction demo
   var btn = root.getElementById('extractBtn');

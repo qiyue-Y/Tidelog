@@ -1,7 +1,8 @@
 use chrono::NaiveDate;
-use rusqlite::{Connection, OptionalExtension, Row, params};
+use rusqlite::{OptionalExtension, Row, params};
 use serde::Serialize;
 
+use super::tasks::{TaskView, revalidate_tasks, tasks_for};
 use super::{AppError, Db, meta_get, new_uuid, next_seq, now_iso};
 
 #[derive(Debug, Serialize)]
@@ -18,16 +19,6 @@ pub struct EntryWithTasks {
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct TaskView {
-    pub id: String,
-    pub text: String,
-    pub source: String,
-    pub stale: bool,
-    pub thread_id: Option<String>,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
 pub struct EntryBrief {
     pub date: String,
     pub is_rest: bool,
@@ -40,7 +31,6 @@ struct EntryRow {
     date: String,
     body: String,
     mood: Option<i64>,
-    is_rest: bool,
     plan: String,
 }
 
@@ -51,8 +41,7 @@ impl EntryRow {
             date: row.get(1)?,
             body: row.get(2)?,
             mood: row.get(3)?,
-            is_rest: row.get::<_, i64>(4)? != 0,
-            plan: row.get(5)?,
+            plan: row.get(4)?,
         })
     }
 
@@ -60,9 +49,10 @@ impl EntryRow {
         EntryWithTasks {
             id: self.id,
             date: self.date,
+            // 休息日由内容派生：正文与未删除任务条目都为空即为休息日。
+            is_rest: self.body.trim().is_empty() && tasks.is_empty(),
             body: self.body,
             mood: self.mood,
-            is_rest: self.is_rest,
             plan: self.plan,
             tasks,
         }
@@ -75,7 +65,7 @@ impl Db {
         let conn = self.lock()?;
         let row = conn
             .query_row(
-                "SELECT id, log_date, body, mood, is_rest, plan
+                "SELECT id, log_date, body, mood, plan
                  FROM entries
                  WHERE log_date = ?1 AND deleted_at IS NULL",
                 [&date],
@@ -96,7 +86,6 @@ impl Db {
         body: &str,
         mood: Option<i64>,
         plan: &str,
-        is_rest: bool,
     ) -> Result<EntryWithTasks, AppError> {
         let date = parse_date(date)?;
         if let Some(value) = mood
@@ -127,19 +116,17 @@ impl Db {
         let seq = next_seq(&tx)?;
         let device = meta_get(&tx, "deviceId")?;
         let updated_at = now_iso();
-        let is_rest_int: i64 = if is_rest { 1 } else { 0 };
 
         if let Some(base_version) = &base_version {
             tx.execute(
                 "UPDATE entries
-                 SET body = ?1, mood = ?2, is_rest = ?3, plan = ?4,
-                     version_id = ?5, base_version_id = ?6, updated_at = ?7,
-                     origin_device = ?8, seq = ?9, deleted_at = NULL
-                 WHERE log_date = ?10",
+                 SET body = ?1, mood = ?2, plan = ?3,
+                     version_id = ?4, base_version_id = ?5, updated_at = ?6,
+                     origin_device = ?7, seq = ?8, deleted_at = NULL
+                 WHERE log_date = ?9",
                 params![
                     body,
                     mood,
-                    is_rest_int,
                     plan,
                     &version,
                     base_version,
@@ -152,15 +139,14 @@ impl Db {
         } else {
             tx.execute(
                 "INSERT INTO entries (
-                   id, log_date, body, mood, is_rest, plan,
+                   id, log_date, body, mood, plan,
                    version_id, base_version_id, updated_at, origin_device, seq
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL, ?8, ?9, ?10)",
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL, ?7, ?8, ?9)",
                 params![
                     &id,
                     &date,
                     body,
                     mood,
-                    is_rest_int,
                     plan,
                     &version,
                     &updated_at,
@@ -170,6 +156,7 @@ impl Db {
             )?;
         }
 
+        revalidate_tasks(&tx, &id, body)?;
         let tasks = tasks_for(&tx, &id)?;
         tx.commit()?;
 
@@ -178,7 +165,7 @@ impl Db {
             date,
             body: body.to_string(),
             mood,
-            is_rest,
+            is_rest: body.trim().is_empty() && tasks.is_empty(),
             plan: plan.to_string(),
             tasks,
         })
@@ -193,7 +180,7 @@ impl Db {
 
         let conn = self.lock()?;
         let mut stmt = conn.prepare(
-            "SELECT e.log_date, e.is_rest,
+            "SELECT e.log_date,
                     CASE WHEN trim(e.body) <> '' THEN 1 ELSE 0 END AS has_body,
                     (SELECT COUNT(*) FROM tasks t
                      WHERE t.entry_id = e.id AND t.deleted_at IS NULL) AS task_count
@@ -203,11 +190,13 @@ impl Db {
              ORDER BY e.log_date ASC",
         )?;
         let rows = stmt.query_map([&from, &to], |row| {
+            let has_body = row.get::<_, i64>(1)? != 0;
+            let task_count: i64 = row.get(2)?;
             Ok(EntryBrief {
                 date: row.get(0)?,
-                is_rest: row.get::<_, i64>(1)? != 0,
-                has_body: row.get::<_, i64>(2)? != 0,
-                task_count: row.get(3)?,
+                is_rest: !has_body && task_count == 0,
+                has_body,
+                task_count,
             })
         })?;
 
@@ -257,30 +246,6 @@ fn parse_date(raw: &str) -> Result<String, AppError> {
         .map_err(|_| AppError::validation("日期格式必须是 YYYY-MM-DD"))
 }
 
-fn tasks_for(conn: &Connection, entry_id: &str) -> Result<Vec<TaskView>, AppError> {
-    let mut stmt = conn.prepare(
-        "SELECT id, text, source, stale, thread_id
-         FROM tasks
-         WHERE entry_id = ?1 AND deleted_at IS NULL
-         ORDER BY created_at",
-    )?;
-    let rows = stmt.query_map([entry_id], |row| {
-        Ok(TaskView {
-            id: row.get(0)?,
-            text: row.get(1)?,
-            source: row.get(2)?,
-            stale: row.get::<_, i64>(3)? != 0,
-            thread_id: row.get(4)?,
-        })
-    })?;
-
-    let mut tasks = Vec::new();
-    for row in rows {
-        tasks.push(row?);
-    }
-    Ok(tasks)
-}
-
 #[cfg(test)]
 mod tests {
     use super::Db;
@@ -289,36 +254,54 @@ mod tests {
     fn entry_round_trip() {
         let db = Db::open_in_memory().unwrap();
         let saved = db
-            .save_entry(
-                "2026-11-22",
-                "今天写了点东西",
-                Some(4),
-                "明天整理数据",
-                true,
-            )
+            .save_entry("2026-11-22", "今天写了点东西", Some(4), "明天整理数据")
             .unwrap();
 
         assert_eq!(saved.date, "2026-11-22");
         assert_eq!(saved.body, "今天写了点东西");
         assert_eq!(saved.mood, Some(4));
-        assert!(saved.is_rest);
+        assert!(!saved.is_rest);
         assert_eq!(saved.plan, "明天整理数据");
         assert!(saved.tasks.is_empty());
 
         let loaded = db.get_entry("2026-11-22").unwrap().unwrap();
         assert_eq!(loaded.body, "今天写了点东西");
         assert_eq!(loaded.mood, Some(4));
-        assert!(loaded.is_rest);
+        assert!(!loaded.is_rest);
         assert_eq!(loaded.plan, "明天整理数据");
 
         assert!(db.get_entry("2026-11-21").unwrap().is_none());
     }
 
     #[test]
+    fn rest_is_derived_from_empty_body_and_tasks() {
+        let db = Db::open_in_memory().unwrap();
+
+        let empty = db.save_entry("2026-12-15", "   ", None, "").unwrap();
+        assert!(empty.is_rest);
+        assert!(db.get_entry("2026-12-15").unwrap().unwrap().is_rest);
+
+        let with_body = db.save_entry("2026-12-15", "写了一句话", None, "").unwrap();
+        assert!(!with_body.is_rest);
+
+        let cleared = db.save_entry("2026-12-15", "", None, "").unwrap();
+        assert!(cleared.is_rest);
+        let task = db.create_manual_task(&cleared.id, "只加了任务").unwrap();
+
+        let with_task = db.get_entry("2026-12-15").unwrap().unwrap();
+        assert!(!with_task.is_rest);
+        assert_eq!(with_task.tasks.len(), 1);
+        let briefs = db.list_entries("2026-12-15", "2026-12-15").unwrap();
+        assert!(!briefs[0].is_rest);
+
+        db.delete_task(&task.id).unwrap();
+        assert!(db.get_entry("2026-12-15").unwrap().unwrap().is_rest);
+    }
+
+    #[test]
     fn second_save_links_versions_and_increments_seq() {
         let db = Db::open_in_memory().unwrap();
-        db.save_entry("2026-11-22", "第一版", None, "", false)
-            .unwrap();
+        db.save_entry("2026-11-22", "第一版", None, "").unwrap();
 
         let first_version = {
             let conn = db.lock().unwrap();
@@ -330,7 +313,7 @@ mod tests {
             .unwrap()
         };
 
-        db.save_entry("2026-11-22", "第二版", Some(2), "计划", false)
+        db.save_entry("2026-11-22", "第二版", Some(2), "计划")
             .unwrap();
 
         let conn = db.lock().unwrap();
@@ -360,13 +343,11 @@ mod tests {
         let db = Db::open_in_memory().unwrap();
 
         assert_eq!(
-            db.save_entry("2026-02-30", "", None, "", false)
-                .unwrap_err()
-                .code,
+            db.save_entry("2026-02-30", "", None, "").unwrap_err().code,
             "VALIDATION_FAILED"
         );
         assert_eq!(
-            db.save_entry("2026-11-22", "", Some(9), "", false)
+            db.save_entry("2026-11-22", "", Some(9), "")
                 .unwrap_err()
                 .code,
             "VALIDATION_FAILED"
@@ -380,19 +361,18 @@ mod tests {
     #[test]
     fn list_entries_returns_range_and_excludes_deleted() {
         let db = Db::open_in_memory().unwrap();
-        db.save_entry("2026-11-20", "", None, "", false).unwrap();
-        db.save_entry("2026-11-21", "有正文", Some(3), "", true)
-            .unwrap();
-        db.save_entry("2026-11-23", "", None, "", false).unwrap();
+        db.save_entry("2026-11-20", "", None, "").unwrap();
+        db.save_entry("2026-11-21", "有正文", Some(3), "").unwrap();
+        db.save_entry("2026-11-23", "", None, "").unwrap();
 
         let entries = db.list_entries("2026-11-20", "2026-11-22").unwrap();
         assert_eq!(entries.len(), 2);
         assert_eq!(entries[0].date, "2026-11-20");
-        assert!(!entries[0].is_rest);
+        assert!(entries[0].is_rest);
         assert!(!entries[0].has_body);
         assert_eq!(entries[0].task_count, 0);
         assert_eq!(entries[1].date, "2026-11-21");
-        assert!(entries[1].is_rest);
+        assert!(!entries[1].is_rest);
         assert!(entries[1].has_body);
 
         db.delete_entry("2026-11-20").unwrap();
@@ -411,9 +391,7 @@ mod tests {
     #[test]
     fn delete_is_soft_and_same_day_can_be_written_again() {
         let db = Db::open_in_memory().unwrap();
-        let saved = db
-            .save_entry("2026-11-22", "旧内容", None, "", false)
-            .unwrap();
+        let saved = db.save_entry("2026-11-22", "旧内容", None, "").unwrap();
         let id = saved.id;
 
         db.delete_entry("2026-11-22").unwrap();
@@ -432,9 +410,7 @@ mod tests {
 
         db.delete_entry("2026-11-22").unwrap();
 
-        let restored = db
-            .save_entry("2026-11-22", "新内容", Some(5), "", false)
-            .unwrap();
+        let restored = db.save_entry("2026-11-22", "新内容", Some(5), "").unwrap();
         assert_eq!(restored.id, id);
         assert_eq!(db.get_entry("2026-11-22").unwrap().unwrap().body, "新内容");
 

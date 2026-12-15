@@ -34,9 +34,8 @@ pub fn save_entry(
     body: String,
     mood: Option<i64>,
     plan: String,
-    is_rest: bool,
 ) -> Result<EntryWithTasks, AppError> {
-    db.save_entry(&date, &body, mood, &plan, is_rest)
+    db.save_entry(&date, &body, mood, &plan)
 }
 
 #[tauri::command]

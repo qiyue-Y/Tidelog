@@ -24,7 +24,6 @@ const entry: Entry = {
   date: "2026-11-22",
   body: "今天写了点东西",
   mood: 4,
-  isRest: false,
   plan: "明天整理数据",
   tasks: [],
 };
@@ -51,7 +50,6 @@ describe("entries api", () => {
       body: "今天写了点东西",
       mood: 4,
       plan: "明天整理数据",
-      isRest: false,
     };
     invokeMock.mockResolvedValue(entry);
 
