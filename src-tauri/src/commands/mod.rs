@@ -5,3 +5,5 @@ pub mod plan;
 pub mod settings;
 pub mod sticky;
 pub mod tasks;
+pub mod threads;
+pub mod week;

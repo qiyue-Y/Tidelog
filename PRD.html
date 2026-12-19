@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Tidelog 产品需求文档 v0.15</title>
+<title>Tidelog 产品需求文档 v0.16</title>
 <style>
 :root{
   --paper:#FBFAF8;
@@ -140,7 +140,7 @@ textarea:focus,input:focus,button:focus-visible{outline:2px solid var(--accent);
 
 <main>
 <header>
-  <div class="kicker">Product Requirements · v0.15</div>
+  <div class="kicker">Product Requirements · v0.16</div>
   <h1>Tidelog</h1>
   <p class="lede">个人日记与复盘应用。日记照常自由地写，复盘只做短的评述；两者并行，互不吞并。每周一次压缩，每一条反复出现的问题沿时间累积成一条线。</p>
   <div class="meta">
@@ -410,6 +410,8 @@ textarea:focus,input:focus,button:focus-visible{outline:2px solid var(--accent);
 <p><strong>用途。</strong>这是整个产品唯一的「回读」入口。</p>
 
 <p><strong>触发。</strong>周期结束后的第一次打开，或手动进入。周界线为周一 00:00 至周日 23:59（受 FR-01 的日边界影响）。</p>
+
+<p><strong>本轮状态（M3，2026-12-15）。</strong>周复盘本地块与交互已落地：可翻看任意历史周（未来周不可进入，当前周标「本周尚未结束」并只统计到逻辑今天）；② 本周动过的线 + 任务归线（两步点选、不归类、可新建线）；③ 反复出现的词（本地分词，不调 AI，无重复时整块不显示）；④ 原文（默认折叠，展开到每天显示正文、任务条目与心情，选中正文片段可「挂到线」）。① 本周做了什么在 AI 接入前显示空态占位；摘要生成与手动填写留待 M4。<span class="tag">v0.16</span></p>
 
 <p><strong>页面固定四块，顺序不变。</strong></p>
 
@@ -737,6 +739,13 @@ textarea:focus,input:focus,button:focus-visible{outline:2px solid var(--accent);
 <table>
   <thead><tr><th style="width:10%">版本</th><th style="width:16%">日期</th><th>变更</th></tr></thead>
   <tbody>
+    <tr>
+      <td>v0.16</td>
+      <td>2026-12-15</td>
+      <td>
+        M3 周复盘本地块落地：启用「本周」；可翻看历史周（未来周不可进入，当前周标「本周尚未结束」）；① 本周做了什么在 AI 接入前留空态；② 本周动过的线 + 任务归线（两步点选、不归类、新建线）；③ 反复出现的词（本地分词）；④ 原文默认折叠、展开到每天显示正文 + 任务 + 心情，支持选中片段挂到线。（原文「每周」线统计与提及从此由归线/挂线产生。）
+      </td>
+    </tr>
     <tr>
       <td>v0.15</td>
       <td>2026-12-15</td>

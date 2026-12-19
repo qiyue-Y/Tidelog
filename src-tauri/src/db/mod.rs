@@ -13,6 +13,8 @@ pub mod entries;
 pub mod plan;
 pub mod settings;
 pub mod tasks;
+pub mod threads;
+pub mod week;
 
 pub const DB_FILE_NAME: &str = "tidelog.sqlite3";
 

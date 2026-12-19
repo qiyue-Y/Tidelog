@@ -3,9 +3,9 @@
 | 项 | 值 |
 |---|---|
 | 状态 | 已确认 |
-| 版本 | 0.21 |
+| 版本 | 0.22 |
 | 日期 | 2026-12-15 |
-| 关联 | `PRD.html` v0.15 |
+| 关联 | `PRD.html` v0.16 |
 | 覆盖范围 | Windows 桌面端 P0 详细到可直接实现；月/年复盘只定契约；Android 与多端同步暂不实现 |
 | 平台 | Windows 桌面（Tauri 2） |
 
@@ -27,7 +27,7 @@
 | 本地库 | SQLite，`rusqlite` + `bundled` | 编译内置 SQLite，不依赖系统 `winsqlite3.dll`。2026-11-22 已从 DSH 删除 Tidelog 工作区并清掉其 ACL/Low 标签，`cl.exe` 可正常执行 `c1.dll`；`check:rs` 12 个测试通过。本机 VS18 的 `vcvars64.bat` 仍坏，未加载 VS 环境的 shell 需手动设 MSVC `PATH/INCLUDE/LIB` | `winsqlite3`（仅当 C 工具链不可用）、`sqlx`、文件 + JSON |
 | 迁移 | 手写 SQL 文件 + `rusqlite` 执行，版本号存 `meta` | 不引入额外 crate，迁移逻辑十行 | refinery（依赖过大） |
 | 时间 | 本地时间计算用 `chrono`，存库用 UTC ISO8601 | 日期计算天然是本地语义 | 全 UTC（逻辑日会错） |
-| 中文分词 | `jieba-rs`，只取名词类词性 | 「反复出现的词」必须可复现、不依赖网络 | 交给 AI（不可复现、每次结果不同） |
+| 中文分词 | `jieba-rs`，保留名词/动词类词性（`n*` / `v*`） | 「反复出现的词」必须可复现、不依赖网络；实测 jieba-rs 把「拖延 / 熬夜 / 开会」标成 v、「实验」标成 vn，只取 `n*` 会漏掉 PRD 例子 | 交给 AI（不可复现、每次结果不同） |
 | AI 接入 | OpenAI 兼容 `/chat/completions`，`base_url` 与 `model` 可配 | DeepSeek 等国内服务都兼容此协议，换供应商只改配置 | 绑定单一 SDK |
 | 局域网服务 | `axum` 起临时 HTTP 服务 | 与 Tauri 同进程，端口可控 | WebSocket（首版无实时需求） |
 | 局域网发现 | `mdns-sd` | 自动发现只是便利，失败有手动入口 | 只做手动（体验差） |
@@ -352,7 +352,9 @@ M2 状态（2026-12-15）：已实现 `create_manual_task`、`delete_task`（软
 | `merge_threads` | `targetId, sourceIds[]` | `Thread` | 提及全部迁移到 target，可撤销 |
 | `undo_merge` | `mergeLogId` | `Thread` | 撤销合并 |
 | `archive_thread` | `id` | `Thread` | 仅事件线可归档 |
-| `add_mention` | `threadId, entryId, quote` | `ThreadMention` | 周复盘原文块里选中片段挂线（「思考」上线入口）；`quote` 由服务端从正文切片 |
+| `add_mention` | `threadId, entryId, quote` | `ThreadMention` | 周复盘原文块里选中片段挂线（「思考」上线入口）；`quote` 为选区文本，服务端在正文定位校验 |
+
+M3 状态（2026-12-15，详见 `SPEC-003`）：已实现 `list_threads` / `create_thread` / `assign_task_thread` / `add_mention`。`assign_task_thread` 同步写 `thread_mentions`（`task_id` = 任务 id、`quote` = 任务文本）；换线/不归类/删除任务会软删除旧提及；`add_mention` 校验选区在正文中并幂等；线的首末提及日与次数全部从 `thread_mentions` 派生。改名、合并、归档仍留 M5。
 
 ### 4.4 周期摘要
 
@@ -363,17 +365,19 @@ M2 状态（2026-12-15）：已实现 `create_manual_task`、`delete_task`（软
 | `update_summary` | `summaryId, body` | `Summary` | 手动编辑，置 `edited = 1` |
 | `list_summaries` | `kind, limit` | `SummaryBrief[]` | 历史摘要列表 |
 
+M3 状态（2026-12-15）：`get_week` 已实现本地块，结构见 `SPEC-003` §3.1（`weekStart, weekEnd, days[WeekDay], restCount, threads[WeekThreadDelta], repeatedWords[RepeatedWord]`；`WeekDay.state` 为 `rest` / `tasks_only` / `recorded` / `future`，不再有 `unrecordedCount`）。`generate_week` / `update_summary` / `list_summaries` 留 M4。
+
 `get_week` 的返回结构在设计上分成「本地块」和「AI 块」，AI 不可用时前者照常渲染：
 
 ```ts
 {
   weekStart: string;
-  days: DaySlot[];            // 七天的日状态
+  weekEnd: string;
+  days: DaySlot[];            // 七天的日状态（周一..周日）
   restCount: number;
-  unrecordedCount: number;
   threads: ThreadDelta[];     // 本周有新增提及的线
   repeatedWords: WordCount[]; // 本地分词结果
-  ai: { summary: SummaryDraft | null; error?: string };
+  ai: { summary: SummaryDraft | null; error?: string }; // M4 接入
 }
 ```
 
@@ -478,7 +482,9 @@ Android 推迟，本期不建移动端路由与条件编译分支。将来做时
 
 ### 5.3 周复盘页
 
-四块顺序固定，与 PRD FR-04 一致。归线的交互是两步点选：
+M3 已实现（2026-12-15，详见 `SPEC-003`）：周导航（前一周 / 后一周 / 回到本周，未来周不可进入；当前周标「本周尚未结束」）；① 本周做了什么（空态占位）；② 本周动过的线 + 任务归线（两步点选、不归类、新建线）；③ 反复出现的词（本地分词，无重复整块不显示）；④ 原文（默认折叠，展开到每天显示正文 + 任务 + 心情，可选中正文片段挂到线）。
+
+归线的交互是两步点选：
 
 ```
 点一条任务 → 选中态（描边加粗）
@@ -753,7 +759,7 @@ else                                    → 并发修改
 | M0 | 骨架：Tauri 窗口、`ping`、token、明暗切换 | 窗口起得来；ping 往返一次；切换即时生效且重开保留 |
 | M1 | 数据层、迁移、逻辑日、今天页读写、日期导航/补写、单实例、主题入库、list/delete | 能连续记三天，关掉重开内容都在；补写日期不串日；第二次启动只聚焦已有窗口 |
 | M2 | 任务条目：手动建、子串校验、`stale` 处理（2026-12-15 完成） | 改正文后旧任务标为失效而不是消失 |
-| M3 | 周视图：本地四块、归线 | 不看原文能说出本周做了什么 |
+| M3 | 周视图：本地四块、归线（2026-12-15 完成，见 SPEC-003） | 不看原文能说出本周做了什么 |
 | M4 | AI：任务提取、周摘要、黑名单过滤 | 断网时全部功能仍可用，只缺自动部分 |
 | M5 | 主题线：创建、合并、归档、月度与年度 | 能查出一条线的完整生命周期 |
 | M6 | 导出 Markdown 与 JSON、本地每日快照 | 导出的文件脱离应用可读；`backups/` 保留 7 份 |
@@ -785,6 +791,7 @@ S-1、S-4 已在 v0.2 拍板（见上表）。以下三项来自 PRD 的待定�
 
 | 版本 | 日期 | 变更 |
 |---|---|---|
+| 0.22 | 2026-12-15 | M3 周复盘本地块落地（详见 SPEC-003）：新增 `domain/word_freq.rs`（jieba-rs、`n*`/`v*` + 停用词 + ≥3 次/≥2 字/前 5）、`db/threads.rs`、`db/week.rs` 与 `commands/threads.rs`、`commands/week.rs`，注册 `get_week` / `list_threads` / `create_thread` / `assign_task_thread` / `add_mention`；删任务同步软删除任务提及；`Cargo.toml` 新增 `jieba-rs = "0.12"`。前端 `src/api/week.ts`、`threads.ts`、`components/WeekView.vue`，侧栏「本周」启用。`get_week` 本地结构改为 `weekStart/weekEnd/days/restCount/threads/repeatedWords`（去掉 `unrecordedCount`，`DaySlot.state` 含 `future`）。`check:rs` 58、`check:web` 36 测试通过；WebView2 CDP 实测新建线、归线/改线/不归类、原文挂线、翻周、空态、刷新持久化、1000×600 无溢出、明暗截图。 |
 | 0.21 | 2026-12-15 | 今天页布局调整：心情五档从正文卡头部移到日期行右侧（与日期同一行），移除心情选择器的底衬背景；取消独立任务卡，任务列表与添加输入并入正文卡、置于正文内容下方并用 1px 分割线隔开（无任务时添加行不画额外上边线）。`check:web` 31 测试与构建通过；WebView2 实测心情与日期同行靠右、无背景，任务在正文卡内顺序为正文→分割线→任务列表→添加行，1000×600 今天与补写日无重叠、无横向溢出；截图 `.screenshots/r6-{light,dark,1000,light-empty}.png`。 |
 | 0.20 | 2026-12-15 | 取消「将选中文字建为任务」的选区入口（frontend 移除选区监听、按钮与 `acceptTask` 封装；Rust `accept_task` 保留给 M4）。取消「工作日 / 休息日」手动开关：`save_entry` 不再接收 `isRest`，`EntryWithTasks.isRest` 与 `EntryBrief.isRest` 改为按「正文 `trim` 为空且无未删除任务条目」派生，旧 `entries.is_rest` 列保留不读不写；PRD FR-03 日状态收敛为休息（自动）/ 已记录 / 仅任务。`check:rs` 44、`check:web` 31 测试通过；WebView2 实测按钮与开关已消失、正文/空正文/仅任务/删除任务后的 `isRest` 派生与 `list_entries` 一致。 |
 | 0.19 | 2026-12-15 | M2 任务条目：新增 `domain/text.rs`（UTF-16 偏移换算、连续子串定位）、`db/tasks.rs` 与 `commands/tasks.rs`，注册 `accept_task` / `create_manual_task` / `delete_task`；`save_entry` 事务内重校验 AI 条目并置 `stale`（不删除），手动条目不过校验。今天页布局：取消常驻「已保存」，心情五档移入正文卡头部右上角；任务卡在正文下方、计划卡下移，两卡铺满整行；计划条目加 7px 间隔，分隔线画在盒间空隙（上下各 3px）并补 6px 纵向内边距。修心情/休息开关点击因未标脏导致不落库的问题。`check:rs` 43、`check:web` 32 测试通过；WebView2 实测布局、选区建任务、手动任务、仅任务日、AI 条目 stale 标签、删除与心情/休息入库。 |

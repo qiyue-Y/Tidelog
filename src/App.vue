@@ -31,6 +31,7 @@ import {
 import { getStickyNote, openMainWindow, setStickyNote } from "./api/sticky";
 import DatePicker from "./components/DatePicker.vue";
 import MoodFace from "./components/MoodFace.vue";
+import WeekView from "./components/WeekView.vue";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { shiftDate } from "./lib/date";
 import {
@@ -80,10 +81,11 @@ const taskError = ref("");
 const taskAdding = ref(false);
 const planText = ref("");
 const planItems = ref<PlanItem[]>([]);
-const planInput = ref("");
-const planError = ref("");
-const planAdding = ref(false);
-const view = ref<"today" | "settings">("today");
+type PlanDraft = { input: string; error: string; adding: boolean; failed: string[] };
+const planDrafts = ref<Record<string, PlanDraft>>({});
+const planDraft = computed(() => planDrafts.value[dateKey.value]);
+let planRevision = 0;
+const view = ref<"today" | "week" | "settings">("today");
 const collapsed = ref(localStorage.getItem(SIDEBAR_KEY) === "1");
 const bodyEl = ref<HTMLElement | null>(null);
 const taskInputEl = ref<HTMLInputElement | null>(null);
@@ -91,6 +93,7 @@ const planInputEl = ref<HTMLInputElement | null>(null);
 const loadState = ref<LoadState>("loading");
 const saveState = ref<SaveState>("idle");
 const loadError = ref("");
+const failedDate = ref("");
 const saveError = ref("");
 const closeError = ref("");
 const themeError = ref("");
@@ -111,7 +114,6 @@ let saveInFlight = false;
 let pendingSave: EntrySnapshot | null = null;
 let flushResolvers: Array<(ok: boolean) => void> = [];
 let dirty = false;
-let loadToken = 0;
 let themeTouched = false;
 let closeInFlight = false;
 let unlistenClose: (() => void) | null = null;
@@ -227,15 +229,28 @@ async function loadThemeSettings() {
   }
 }
 
+// 切回原日时，若读取期间有写入完成，旧快照可能漏掉刚加的计划。
+async function readPlan(date: string) {
+  let revision: number;
+  let items: PlanItem[];
+  do {
+    revision = planRevision;
+    items = await getPlan(date);
+  } while (revision !== planRevision);
+  return items;
+}
+
 async function loadDate(date: string) {
-  const token = ++loadToken;
-  loadState.value = "loading";
   loadError.value = "";
-  saveError.value = "";
   try {
     const entry = await getEntry(date);
-    if (token !== loadToken) return;
-
+    const items = await readPlan(date);
+    const previous = planDraft.value;
+    if (previous && !previous.input && !previous.adding && !previous.failed.length) {
+      delete planDrafts.value[dateKey.value];
+    }
+    planDrafts.value[date] ??= { input: "", error: "", adding: false, failed: [] };
+    planItems.value = items;
     dateKey.value = date;
     const formatted = formatDate(date);
     dateLabel.value = formatted.label;
@@ -251,34 +266,19 @@ async function loadDate(date: string) {
     tasksEpoch += 1;
     if (bodyEl.value) bodyEl.value.innerText = bodyText.value;
 
-    planInput.value = "";
-    planError.value = "";
-    planItems.value = [];
-    dirty = false;
-    pendingSave = null;
-    if (saveTimer !== null) {
-      window.clearTimeout(saveTimer);
-      saveTimer = null;
-    }
     loadState.value = "ready";
     saveState.value = "saved";
-
-    try {
-      const items = await getPlan(date);
-      if (token !== loadToken) return;
-      planItems.value = items;
-    } catch (error) {
-      if (token !== loadToken) return;
-      planError.value = `计划读取失败：${errorMessage(error)}`;
-    }
+    saveError.value = "";
   } catch (error) {
-    if (token !== loadToken) return;
-    loadState.value = "error";
+    if (!dateKey.value) loadState.value = "error";
+    failedDate.value = date;
     loadError.value = errorMessage(error);
   }
 }
 
 async function bootstrapDate() {
+  loadState.value = "loading";
+  loadError.value = "";
   try {
     // 逻辑日由 Rust 算，前端不重复实现 04:00 边界。
     const logical = await getLogicalDate();
@@ -286,8 +286,15 @@ async function bootstrapDate() {
     await loadDate(logical.date);
   } catch (error) {
     loadState.value = "error";
+    failedDate.value = "";
     loadError.value = errorMessage(error);
   }
+}
+
+function retryRead() {
+  if (!dateKey.value) void bootstrapDate();
+  else if (failedDate.value) void switchDate(failedDate.value);
+  else void switchDate();
 }
 
 async function refreshTodayKey() {
@@ -386,19 +393,23 @@ function flushSave(): Promise<boolean> {
   return result;
 }
 
-async function switchDate(next: string): Promise<boolean> {
-  if (!next || next === dateKey.value || dateBusy.value) return false;
-  if (loadState.value !== "ready") return false;
-
+async function switchDate(next?: string) {
+  if (!canNavigate.value || next === dateKey.value) return;
   dateBusy.value = true;
-  const saved = await flushSave();
-  if (!saved) {
+  try {
+    if (!next) {
+      const logical = await getLogicalDate();
+      next = logical.date;
+      todayKey.value = next;
+    }
+    if (next === dateKey.value) loadError.value = "";
+    else if (await flushSave()) await loadDate(next);
+  } catch (error) {
+    failedDate.value = "";
+    loadError.value = errorMessage(error);
+  } finally {
     dateBusy.value = false;
-    return false;
   }
-  await loadDate(next);
-  dateBusy.value = false;
-  return loadState.value === "ready";
 }
 
 function goPrevious() {
@@ -417,20 +428,8 @@ function onDateSelected(value: string) {
   void switchDate(value);
 }
 
-async function returnToday() {
-  if (dateBusy.value) return;
-  try {
-    const logical = await getLogicalDate();
-    todayKey.value = logical.date;
-    if (dateKey.value !== logical.date) {
-      await switchDate(logical.date);
-    }
-  } catch (error) {
-    loadError.value = errorMessage(error);
-  }
-}
-
 function onBodyInput(event: Event) {
+  if (!canEditDay.value) return;
   bodyText.value = (event.target as HTMLElement).innerText;
   scheduleSave();
 }
@@ -441,8 +440,20 @@ function toggleSidebar() {
 }
 
 function goToday() {
-  view.value = "today";
-  void returnToday();
+  // 从其他页面返回时仍在原来的补写日；再次点今天才跳转。
+  if (view.value === "today") void switchDate();
+  else view.value = "today";
+}
+
+async function openPage(target: "week" | "settings") {
+  if (dateBusy.value) return;
+  if (view.value === "today") {
+    dateBusy.value = true;
+    const saved = await flushSave();
+    dateBusy.value = false;
+    if (!saved) return;
+  }
+  view.value = target;
 }
 
 function focusEntry() {
@@ -532,28 +543,29 @@ async function removeTaskItem(task: TaskView) {
   }
 }
 
-async function submitPlanItem() {
-  const text = planInput.value.trim();
-  if (!text) {
-    planInputEl.value?.focus();
-    return;
-  }
-  if (!canEditDay.value || planAdding.value) return;
+async function submitPlanItem(retryIndex?: number) {
+  const draft = planDraft.value;
+  if (!canEditDay.value || draft.adding) return;
   const date = dateKey.value;
-  planAdding.value = true;
-  planError.value = "";
+  const input = retryIndex === undefined ? draft.input : draft.failed[retryIndex];
+  planInputEl.value?.focus();
+  if (!input.trim()) return;
+  draft.adding = true;
+  draft.error = "";
   try {
-    const item = await addPlanItem(date, text);
-    if (!planItems.value.some((entry) => entry.id === item.id)) {
-      planItems.value = [...planItems.value, item];
+    const item = await addPlanItem(date, input.trim());
+    planRevision++;
+    if (date === dateKey.value && !planItems.value.some((entry) => entry.id === item.id)) {
+      planItems.value.push(item);
     }
     notifyPlanUpdated(date);
-    planInput.value = "";
+    if (retryIndex !== undefined) draft.failed.splice(retryIndex, 1);
+    else if (draft.input === input) draft.input = "";
   } catch (error) {
-    planError.value = `计划保存失败：${errorMessage(error)}`;
+    if (retryIndex === undefined && draft.input !== input) draft.failed.push(input);
+    draft.error = `计划保存失败：${errorMessage(error)}`;
   } finally {
-    planAdding.value = false;
-    planInputEl.value?.focus();
+    draft.adding = false;
   }
 }
 
@@ -566,27 +578,37 @@ function onPlanKeydown(event: KeyboardEvent) {
 
 async function togglePlanItem(item: PlanItem) {
   if (dateBusy.value) return;
-  planError.value = "";
+  planDraft.value.error = "";
   try {
     const updated = await setPlanItemDone(item.id, !item.done);
-    planItems.value = planItems.value.map((entry) =>
-      entry.id === updated.id ? updated : entry,
-    );
+    planRevision++;
+    if (item.date === dateKey.value) {
+      planItems.value = planItems.value.map((entry) =>
+        entry.id === updated.id ? updated : entry,
+      );
+    }
     notifyPlanUpdated(item.date);
   } catch (error) {
-    planError.value = `计划保存失败：${errorMessage(error)}`;
+    if (item.date === dateKey.value) {
+      planDraft.value.error = `计划保存失败：${errorMessage(error)}`;
+    }
   }
 }
 
 async function removePlanItem(item: PlanItem) {
   if (dateBusy.value) return;
-  planError.value = "";
+  planDraft.value.error = "";
   try {
     await deletePlanItem(item.id);
-    planItems.value = planItems.value.filter((entry) => entry.id !== item.id);
+    planRevision++;
+    if (item.date === dateKey.value) {
+      planItems.value = planItems.value.filter((entry) => entry.id !== item.id);
+    }
     notifyPlanUpdated(item.date);
   } catch (error) {
-    planError.value = `计划保存失败：${errorMessage(error)}`;
+    if (item.date === dateKey.value) {
+      planDraft.value.error = `计划保存失败：${errorMessage(error)}`;
+    }
   }
 }
 
@@ -606,9 +628,12 @@ async function reloadPlanFromSticky(date: string) {
     return;
   }
   try {
-    planItems.value = await getPlan(date);
+    const items = await readPlan(date);
+    if (date === dateKey.value) planItems.value = items;
   } catch (error) {
-    planError.value = `计划读取失败：${errorMessage(error)}`;
+    if (date === dateKey.value) {
+      planDraft.value.error = `计划读取失败：${errorMessage(error)}`;
+    }
   }
 }
 
@@ -831,7 +856,14 @@ onBeforeUnmount(() => {
             </svg>
             <span class="nav-text">今天</span>
           </button>
-          <button class="nav-item" type="button" disabled title="后续轮次">
+          <button
+            class="nav-item"
+            type="button"
+            title="本周"
+            :aria-current="view === 'week' ? 'page' : undefined"
+            :disabled="dateBusy"
+            @click="openPage('week')"
+          >
             <svg viewBox="0 0 24 24">
               <rect x="3" y="5" width="18" height="16" rx="2" />
               <path d="M8 3v4M16 3v4M3 10h18" />
@@ -850,7 +882,8 @@ onBeforeUnmount(() => {
             type="button"
             title="设置"
             :aria-current="view === 'settings' ? 'page' : undefined"
-            @click="view = 'settings'"
+            :disabled="dateBusy"
+            @click="openPage('settings')"
           >
             <svg viewBox="0 0 24 24">
               <circle cx="12" cy="12" r="3" />
@@ -862,7 +895,7 @@ onBeforeUnmount(() => {
       </aside>
 
       <main class="content">
-        <div v-if="view === 'today'" class="page">
+        <div v-show="view === 'today'" class="page">
           <div class="day-row">
             <div class="day">
               <button
@@ -906,7 +939,7 @@ onBeforeUnmount(() => {
                 aria-label="回到今天"
                 title="回到今天"
                 :disabled="dateBusy"
-                @click="returnToday"
+                @click="switchDate()"
               >
                 <svg viewBox="0 0 24 24" aria-hidden="true">
                   <path d="M9 14l-4-4 4-4" />
@@ -939,8 +972,9 @@ onBeforeUnmount(() => {
             凌晨记录会写入 {{ dateLabel }}（04:00 前算前一天）。
           </p>
 
-          <p v-if="loadState === 'error'" class="load-error">
-            读取记录失败：{{ loadError }}
+          <p v-if="loadError" class="load-error" role="alert">
+            读取{{ failedDate || "今天" }}失败：{{ loadError }}
+            <button type="button" class="retry" :disabled="dateBusy" @click="retryRead">重试读取</button>
           </p>
 
           <p v-if="closeError" class="load-error">
@@ -1012,7 +1046,8 @@ onBeforeUnmount(() => {
                 v-model="taskInput"
                 class="task-input"
                 type="text"
-                placeholder="添加任务条目"
+                placeholder="记录做过的事"
+                aria-label="记录做过的事"
                 :disabled="!canEditDay"
                 @keydown="onTaskKeydown"
               />
@@ -1022,7 +1057,7 @@ onBeforeUnmount(() => {
             </p>
           </section>
 
-          <div class="stack">
+          <div v-if="planDraft" class="stack">
             <section class="card plan-card">
               <div class="card-head" @click="focusPlanInput"><span class="label">计划</span></div>
               <div class="plan-list" role="list">
@@ -1065,8 +1100,8 @@ onBeforeUnmount(() => {
                   class="plan-add-icon"
                   type="button"
                   aria-label="添加计划"
-                  :disabled="!canEditDay || planAdding"
-                  @click="submitPlanItem"
+                  :disabled="!canEditDay || planDraft.adding"
+                  @click="submitPlanItem()"
                 >
                   <svg viewBox="0 0 24 24" aria-hidden="true">
                     <path d="M12 5v14M5 12h14" />
@@ -1074,21 +1109,34 @@ onBeforeUnmount(() => {
                 </button>
                 <input
                   ref="planInputEl"
-                  v-model="planInput"
+                  v-model="planDraft.input"
                   class="plan-input"
                   type="text"
                   maxlength="140"
-                  placeholder="添加今天的任务"
+                  placeholder="添加计划"
+                  aria-label="添加计划"
                   :disabled="!canEditDay"
                   @keydown="onPlanKeydown"
                 />
               </div>
-              <p v-if="planError" class="plan-error" role="status">{{ planError }}</p>
+              <p v-if="planDraft.error || planDraft.failed.length" class="plan-error" role="status">
+                {{ planDraft.error }}
+                <button
+                  v-for="(text, index) in planDraft.failed"
+                  :key="index"
+                  type="button"
+                  class="retry"
+                  :disabled="!canEditDay || planDraft.adding"
+                  @click="submitPlanItem(index)"
+                >重试添加「{{ text }}」</button>
+              </p>
             </section>
           </div>
         </div>
 
-        <div v-else class="page settings-page">
+        <WeekView v-if="view === 'week'" />
+
+        <div v-else-if="view === 'settings'" class="page settings-page">
           <div class="day-row">
             <div class="day">
               <h1>设置</h1>
@@ -1432,6 +1480,14 @@ onBeforeUnmount(() => {
   line-height: 1.6;
 }
 
+.retry {
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
 .load-error {
   margin: -6px 0 16px;
   font-size: var(--text-small);

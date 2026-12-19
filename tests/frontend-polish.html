@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>SPEC-004 回归测试</title>
+<div id="app"></div>
+<script type="module">
+  // npm run dev 后在浏览器打开 /tests/frontend-polish.html。只使用内存数据。
+  if (window.__TAURI_INTERNALS__) throw Error("仅供普通浏览器测试");
+  const entries = {}, plans = {};
+  let fail = "get_entry", finish;
+  window.__TAURI_INTERNALS__ = {
+    metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },
+    transformCallback: () => 1,
+    async invoke(command, args = {}) {
+      if (command === fail) throw Error("模拟异常");
+      const { date } = args;
+      switch (command) {
+        case "get_settings": return { theme: "light" };
+        case "get_sticky_note": return { enabled: false };
+        case "get_close_action": return "tray";
+        case "get_logical_date": return { date: "2026-12-15", weekStart: "2026-12-14" };
+        case "get_entry": return entries[date] ?? null;
+        case "save_entry": return entries[date] = { ...args, id: date, tasks: [] };
+        case "get_plan": return [...(plans[date] ?? [])];
+        case "add_plan_item": {
+          await new Promise((resolve, reject) => {
+            finish = ok => ok ? resolve() : reject(Error("延迟失败"));
+          });
+          const list = plans[date] ??= [];
+          const item = { ...args, id: `${date}-${list.length}`, done: false };
+          list.push(item);
+          return item;
+        }
+        case "get_week": return { weekStart: args.weekStart, weekEnd: "2026-12-20",
+          days: [], threads: [], repeatedWords: [] };
+        case "list_threads": return [];
+        default: return false;
+      }
+    },
+  };
+  const q = selector => document.querySelector(selector);
+  const tick = () => new Promise(resolve => requestAnimationFrame(() => resolve()));
+  const click = async selector => { q(selector).click(); await tick(); };
+  function set(selector, text) {
+    const el = q(selector);
+    el.focus();
+    if (el.isContentEditable) el.innerText = text;
+    else el.value = text;
+    el.dispatchEvent(new InputEvent("input", { bubbles: true }));
+  }
+  function check(ok, message) {
+    if (!ok) throw Error(message);
+  }
+  const prev = "[title=前一天]", next = "[title=后一天]";
+  const body = () => q(".body").innerText;
+  const draft = () => q(".plan-input").value;
+  async function run() {
+    await import("/src/main.ts");
+    await tick();
+    check(!q(".body").isContentEditable && q(".load-error"), "首开失败仍能编辑");
+    fail = "";
+    await click(".retry");
+    for (const day of [15, 14]) {
+      const text = `实验原稿${day}
+
+第二段`;
+      set(".body", text);
+      for (const page of ["本周", "设置"]) {
+        await click(`[title=${page}]`);
+        check(!q(".page").offsetWidth, "未离开今天页");
+        await click("[title=今天]");
+        check(body() === text && q("h1").innerText.includes(day), "返回后正文或日期错误");
+      }
+      set(".body", body() + "追加");
+      await click(prev);
+      await click(next);
+      check(body() === text + "追加", "重开后原文被覆盖");
+      if (day === 15) await click(prev);
+    }
+    fail = "save_entry";
+    set(".body", body() + "保留");
+    await click(prev);
+    check(q(".save-error") && body().endsWith("保留") && q("h1").innerText.includes("14"), "保存失败跳日");
+    await click("[title=设置]");
+    check(q(".save-error") && q(".body").offsetWidth, "保存失败离页");
+    for (fail of ["get_entry", "get_plan"]) {
+      await click(prev);
+      check(q(".load-error").innerText.includes("12-13") && body().endsWith("保留") && !q(prev).disabled,
+        "目标读取失败后丢失原日或无法导航");
+    }
+    fail = "";
+    await click(".retry");
+    check(q("h1").innerText.includes("13") && !body() && !entries["2026-12-13"], "重试写错日期");
+    await click(next);
+    await click(next);
+    set(".plan-input", "计划15");
+    await click(".plan-add-icon");
+    await click(prev);
+    set(".plan-input", "14新草稿");
+    q(".task-input").focus();
+    finish(true);
+    await tick();
+    check(!q(".plan-item") && draft() === "14新草稿" && document.activeElement === q(".task-input"), "成功串日");
+    await click(next);
+    check(q(".plan-text").innerText === "计划15", "计划丢失");
+    set(".plan-input", "失败15");
+    await click(".plan-add-icon");
+    await click(prev);
+    await click(prev);
+    finish(false);
+    await tick();
+    check(!q(".plan-error"), "报错串日");
+    await click(next);
+    check(draft() === "14新草稿", "其他日期草稿丢失");
+    await click(next);
+    check(q(".plan-error") && draft() === "失败15", "原日失败草稿丢失");
+    await click(".plan-add-icon");
+    await click(prev);
+    await click(next);
+    set(".plan-input", "新稿");
+    finish(true);
+    await tick();
+    check(document.querySelectorAll(".plan-item").length === 2 && draft() === "新稿", "回到原日后漏项、重复或清掉新稿");
+  }
+  run().then(() => document.title = "PASS", error => {
+    document.title = `FAIL: ${error.message}`;
+    console.error(error);
+  });
+</script>
+</html>

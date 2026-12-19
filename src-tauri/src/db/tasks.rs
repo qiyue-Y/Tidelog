@@ -72,6 +72,7 @@ impl Db {
              WHERE id = ?5 AND deleted_at IS NULL",
             params![&deleted_at, &version, &device, seq, task_id],
         )?;
+        super::threads::soft_delete_task_mentions(&tx, task_id, &device, &deleted_at)?;
         tx.commit()?;
         Ok(())
     }
