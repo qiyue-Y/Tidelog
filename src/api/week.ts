@@ -20,12 +20,19 @@ export interface WeekDay {
   tasks: WeekTask[];
 }
 
+export interface WeekThreadQuote {
+  entryId: string;
+  date: string;
+  quote: string;
+}
+
 export interface WeekThreadDelta {
   id: string;
   name: string;
   kind: "event" | "issue";
   mentionCount: number;
   lastDate: string;
+  quotes: WeekThreadQuote[];
 }
 
 export interface RepeatedWord {

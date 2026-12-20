@@ -7,7 +7,25 @@
   // npm run dev 后在浏览器打开 /tests/frontend-polish.html。只使用内存数据。
   if (window.__TAURI_INTERNALS__) throw Error("仅供普通浏览器测试");
   const entries = {}, plans = {};
+  const monday = "2026-12-14", today = "2026-12-15";
+  const threads = [{ id: "a", name: "实验记录", kind: "event", status: "active" }];
+  const task = { id: "t1", text: "整理实验数据", date: monday, stale: true, source: "ai", threadId: null };
+  const days = Array.from({ length: 7 }, (_, i) => ({
+    date: `2026-12-${14 + i}`, state: i < 2 ? "rest" : "future", entryId: null, mood: null, body: "", tasks: [],
+  }));
+  const words = [], mentions = [];
   let fail = "get_entry", finish;
+  function readWeek(weekStart) {
+    if (weekStart !== monday) return { weekStart, weekEnd: "2026-12-13", days: [], threads: [], repeatedWords: [] };
+    const deltas = threads.map(thread => {
+      const quotes = days.filter(day => day.state !== 'future').flatMap(day => mentions
+        .filter(m => m.threadId === thread.id && m.entryId === day.entryId)
+        .map(({ entryId, quote }) => ({ entryId, date: day.date, quote })));
+      return { ...thread, quotes, lastDate: quotes.at(-1)?.date ?? monday,
+        mentionCount: Number(task.threadId === thread.id) + quotes.length };
+    }).filter(thread => thread.mentionCount);
+    return structuredClone({ weekStart, weekEnd: "2026-12-20", days, threads: deltas, repeatedWords: words });
+  }
   window.__TAURI_INTERNALS__ = {
     metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },
     transformCallback: () => 1,
@@ -31,9 +49,19 @@
           list.push(item);
           return item;
         }
-        case "get_week": return { weekStart: args.weekStart, weekEnd: "2026-12-20",
-          days: [], threads: [], repeatedWords: [] };
-        case "list_threads": return [];
+        case "get_week": return readWeek(args.weekStart);
+        case "list_threads": return structuredClone(threads);
+        case "create_thread": {
+          if (threads.some(t => t.name === args.name)) throw { message: "已有同名的线" };
+          const created = { ...args, id: `thread-${threads.length}`, status: "active" };
+          threads.push(created);
+          return created;
+        }
+        case "assign_task_thread":
+          check(args.taskId === task.id, "归属任务不符");
+          task.threadId = args.threadId;
+          return { ...task };
+        case "add_mention": mentions.push(args); return args;
         default: return false;
       }
     },
@@ -122,7 +150,119 @@
     await tick();
     check(document.querySelectorAll(".plan-item").length === 2 && draft() === "新稿", "回到原日后漏项、重复或清掉新稿");
   }
-  run().then(() => document.title = "PASS", error => {
+  async function testWeek() {
+    const week = '[title="本周"]', picker = '.thread-picker';
+    const all = selector => [...document.querySelectorAll(selector)];
+    const change = async (selector, value) => {
+      q(selector).value = value;
+      q(selector).dispatchEvent(new Event('change', { bubbles: true }));
+      await tick();
+    };
+    const back = async () => { await click('[title="今天"]'); await click(week); };
+    const fits = () => check(q('.content').scrollWidth <= q('.content').clientWidth, '周页横向溢出');
+    const noLegacy = () => check(!/线|接入 AI|本周做了什么|不归类/.test(q('.week-page').textContent), '仍有旧文案');
+    check(q('.nav-item:disabled .nav-text').textContent === '主题' && q('.nav-item:disabled').title === '主题', '主题入口文案或禁用状态有误');
+    await click(prev);
+    days[0].body = '   ';
+    days[2].body = '未来记录'; days[2].mood = 1;
+    fail = 'get_week';
+    await click(week);
+    fail = '';
+    await click('.week-page [role=alert] button');
+    check(q('.empty-week').innerText.includes('这周还没有记录') && !q('.week-page .card, .week-moods, .words'), '空周出现空模块');
+    noLegacy(); fits();
+    await click('.empty-week button');
+    check(q('h1').innerText.includes('15') && body() === entries[today].body, '空周未回逻辑今天');
+    Object.assign(days[0], { entryId: monday, mood: 5 });
+    await click(week);
+    check(all('.week-moods button').length === 7 && all('.week-moods button:disabled').length === 5 &&
+      all('.week-moods svg').length === 1 && q('.week-moods button').ariaLabel.includes('很好'), '心情档位或未来日期不符');
+    check(all('.origin-day').length === 1 && !q('.task-day, .week-threads, .words, .origin-body'), '仅心情显隐错误');
+    fail = 'get_entry';
+    await click('.week-moods button');
+    check(q('.load-error') && q('h1').innerText.includes('15'), '周内切日失败后未保留原日');
+    fail = '';
+    await click('.retry');
+    check(q('h1').innerText.includes('14') && body() === entries[monday].body, '周内日期未加载');
+    Object.assign(days[0], { state: 'tasks_only', mood: null, tasks: [task] });
+    await click(week);
+    check(q('.task-day') && !q('.week-moods svg, .week-threads, .new-thread, .origin-body') &&
+      q('.origin-day').innerText.includes('原文已修改'), '仅任务或原文已修改提示不符');
+    await change(picker, 'a');
+    check(q(picker).value === 'a' && q('.thread-row').innerText.includes('提及 1 次'), '主题归属未刷新');
+    fail = 'assign_task_thread';
+    await change(picker, 'none');
+    check(q(picker).value === 'a' && q('.task-row [role=alert]') && task.threadId === 'a', '失败丢失原归属');
+    await change(picker, 'new');
+    await click('.new-thread [type=submit]');
+    check(q('.new-thread [role=alert]').innerText.includes('请输入'), '空名称未提示');
+    set('.new-thread input', threads[0].name);
+    await click('.new-thread [type=submit]');
+    check(q('.new-thread [role=alert]').innerText.includes('同名'), '同名未提示');
+    noLegacy();
+    set('.new-thread input', '报告的问题');
+    await change('.new-thread select', 'issue');
+    await click('.new-thread [type=submit]');
+    check(q(picker).value === 'a' && q('.new-thread input').value === '报告的问题', '新建后归属失败未保留');
+    fail = '';
+    await click('.new-thread [type=submit]');
+    check(threads.length === 2 && threads[1].kind === 'issue' && task.threadId === threads[1].id && !q('.new-thread'), '新建后重试错误');
+    fail = 'get_week';
+    await change(picker, 'none');
+    check(task.threadId === null && q('.week-page [role=alert]').innerText.includes('已保存') &&
+      q('.thread-row').innerText.includes('报告的问题'), '刷新失败隐藏了已有摘要');
+    await click('.week-page [role=alert] button');
+    check(q('.thread-row') && q('.week-page [role=alert]'), '再次读取失败丢失摘要');
+    fail = 'list_threads';
+    await click('.week-page [role=alert] button');
+    fail = '';
+    check(!q('.week-page [role=alert]') && task.threadId === null && !q('.thread-row') && q(picker).value === '', '暂不分类失败');
+    Object.assign(days[0], { tasks: [], state: 'recorded', body: '实验开始\n记录参数\n对照结果\n复核数据' });
+    Object.assign(days[1], { entryId: today, state: 'recorded', body: '开发周视图\n导航\n主题\n交互测试' });
+    await back(); await tick(); await tick();
+    check(!q('.task-day, .words') && all('.toggle-button').length === 2, '仅正文显隐错误');
+    const lines = el => Math.round(el.clientHeight / parseFloat(getComputedStyle(el).lineHeight));
+    check(all('.origin-body').every(el => lines(el) === 3), '预览不是三行');
+    await click('.toggle-button');
+    check(all('.origin-body').map(lines).join() === '4,3', '逐日展开错误');
+    await click('.toggle-button');
+    check(lines(q('.origin-body')) === 3, '无法收起');
+    days[0].tasks = [task]; days[0].mood = 3; days[1].mood = 4;
+    words.push({ word: '实验', count: 3, dates: [monday, today] });
+    mentions.push({ threadId: 'a', entryId: today, quote: '交互测试' });
+    await back();
+    await change(picker, 'a');
+    await click('.thread-row summary');
+    check(q('.thread-row li').innerText.includes(task.text) && q('.word-list li').title === '12/14、12/15', '主题任务或词频日期不符');
+    q('.origin-body').scrollIntoView();
+    const node = q('.origin-body').firstChild;
+    window.getSelection().setBaseAndExtent(node, 0, node, 4);
+    await tick(); await tick();
+    await click('.quote-bar button');
+    fail = 'add_mention';
+    await click('.quote-thread-picker button:nth-child(2)');
+    check(q('.quote-bar [role=alert]') && window.getSelection().toString() === '实验开始', '选区失败未保留');
+    fail = '';
+    await click('.quote-thread-picker button:nth-child(2)');
+    check(mentions[1].entryId === monday && mentions[1].quote === '实验开始' && !q('.quote-bar') &&
+      all('.thread-row details').length === 2, '原文挂主题或引用展示错误');
+    await click('.thread-row:last-child summary');
+    const [mixed, only] = all('.thread-row details[open]');
+    check(mixed.querySelectorAll('li').length === 2 && mixed.innerText.includes(task.text) &&
+      mixed.innerText.includes('12/15 交互测试'), '混合主题缺少任务或日记片段');
+    check(only.querySelectorAll('li').length === 1 && only.innerText.includes('12/14 实验开始') &&
+      !only.innerText.includes('关联任务') && !only.querySelector('.excerpt').isContentEditable, '纯片段主题错误');
+    fits();
+    await change(picker, 'new');
+    set('.new-thread input', '临时主题');
+    await click('.toggle-button');
+    await click('[title=前一周]');
+    check(q('.empty-week') && !q('.content').scrollTop, '翻周未回顶部');
+    await click('[title=回到本周]');
+    check(!q('.new-thread, .quote-bar, .toggle-button[aria-expanded=true]') && q(picker).value === 'a', '切周后临时状态残留或归属丢失');
+    noLegacy(); fits();
+  }
+  run().then(testWeek).then(() => document.title = "PASS", error => {
     document.title = `FAIL: ${error.message}`;
     console.error(error);
   });

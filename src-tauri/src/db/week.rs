@@ -31,12 +31,21 @@ pub struct WeekDay {
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct WeekThreadQuote {
+    pub entry_id: String,
+    pub date: String,
+    pub quote: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct WeekThreadDelta {
     pub id: String,
     pub name: String,
     pub kind: String,
     pub mention_count: i64,
     pub last_date: String,
+    pub quotes: Vec<WeekThreadQuote>,
 }
 
 #[derive(Debug, Serialize)]
@@ -173,28 +182,49 @@ impl Db {
 
         let threads = {
             let mut stmt = conn.prepare(
-                "SELECT th.id, th.name, th.kind, COUNT(m.id) AS cnt, MAX(m.log_date) AS last_date
+                "SELECT th.id, th.name, th.kind, m.log_date, m.entry_id, m.task_id IS NULL, m.quote
                  FROM thread_mentions m
                  JOIN threads th ON th.id = m.thread_id
-                 WHERE m.deleted_at IS NULL AND th.deleted_at IS NULL
-                   AND th.status != 'archived'
+                 JOIN entries e ON e.id = m.entry_id AND e.log_date = m.log_date
+                 WHERE m.deleted_at IS NULL AND e.deleted_at IS NULL
+                   AND th.deleted_at IS NULL AND th.status = 'active'
                    AND m.log_date BETWEEN ?1 AND ?2
-                 GROUP BY th.id
-                 ORDER BY cnt DESC, last_date DESC, th.name ASC",
+                 ORDER BY th.id, m.log_date, m.rowid",
             )?;
-            let rows = stmt.query_map([&start_str, &end_str], |row| {
-                Ok(WeekThreadDelta {
-                    id: row.get(0)?,
-                    name: row.get(1)?,
-                    kind: row.get(2)?,
-                    mention_count: row.get(3)?,
-                    last_date: row.get(4)?,
-                })
-            })?;
-            let mut threads = Vec::new();
-            for row in rows {
-                threads.push(row?);
+            let mut rows = stmt.query([&start_str, std::cmp::min(&end_str, &today_str)])?;
+            let mut threads: Vec<WeekThreadDelta> = Vec::new();
+            while let Some(row) = rows.next()? {
+                let id: String = row.get(0)?;
+                let thread = match threads.last_mut() {
+                    Some(thread) if thread.id == id => thread,
+                    _ => {
+                        threads.push(WeekThreadDelta {
+                            id,
+                            name: row.get(1)?,
+                            kind: row.get(2)?,
+                            mention_count: 0,
+                            last_date: String::new(),
+                            quotes: Vec::new(),
+                        });
+                        threads.last_mut().unwrap()
+                    }
+                };
+                thread.mention_count += 1;
+                thread.last_date = row.get(3)?;
+                if row.get::<_, bool>(5)? {
+                    thread.quotes.push(WeekThreadQuote {
+                        entry_id: row.get(4)?,
+                        date: thread.last_date.clone(),
+                        quote: row.get(6)?,
+                    });
+                }
             }
+            threads.sort_by(|a, b| {
+                b.mention_count
+                    .cmp(&a.mention_count)
+                    .then_with(|| b.last_date.cmp(&a.last_date))
+                    .then_with(|| a.name.cmp(&b.name))
+            });
             threads
         };
 
@@ -307,6 +337,70 @@ mod tests {
             .expect("body occurrences should remain");
         assert_eq!(found.count, 3);
         assert!(view.days[0].tasks.iter().all(|task| task.stale));
+    }
+
+    #[test]
+    fn week_quotes_are_ordered_and_share_the_stats_cutoff() {
+        let db = Db::open_in_memory().unwrap();
+        let thread = db.create_thread("实验", "event").unwrap();
+        for date in ["2026-12-10", "2026-12-06", "2026-12-11", "2026-12-14"] {
+            let day = db.save_entry(date, date, None, "").unwrap();
+            db.add_mention(&thread.id, &day.id, date).unwrap();
+        }
+        let day = db.save_entry("2026-12-07", "先后", None, "").unwrap();
+        for quote in ["后", "先"] {
+            db.add_mention(&thread.id, &day.id, quote).unwrap();
+        }
+        let task = db.create_manual_task(&day.id, "任务").unwrap();
+        db.assign_task_thread(&task.id, Some(&thread.id)).unwrap();
+        let week = db.get_week("2026-12-07", "2026-12-10").unwrap();
+        let delta = &week.threads[0];
+        assert_eq!(delta.mention_count, 4);
+        assert_eq!(delta.last_date, "2026-12-10");
+        assert_eq!(delta.quotes[0].entry_id, day.id);
+        assert_eq!(delta.quotes[0].date, "2026-12-07");
+        assert_eq!(
+            delta
+                .quotes
+                .iter()
+                .map(|q| q.quote.as_str())
+                .collect::<Vec<_>>(),
+            ["后", "先", "2026-12-10"]
+        );
+        let past = db.get_week("2026-12-07", "2026-12-15").unwrap();
+        assert_eq!(past.threads[0].mention_count, 5);
+        assert_eq!(past.threads[0].last_date, "2026-12-11");
+    }
+
+    #[test]
+    fn week_excludes_deleted_mentions_entries_and_inactive_threads() {
+        let db = Db::open_in_memory().unwrap();
+        for (i, name) in ["删除引用", "删除日记", "删除主题", "归档", "休眠"]
+            .iter()
+            .enumerate()
+        {
+            let day = db
+                .save_entry(&format!("2026-12-{:02}", 7 + i), name, None, "")
+                .unwrap();
+            let thread = db.create_thread(name, "event").unwrap();
+            db.add_mention(&thread.id, &day.id, name).unwrap();
+        }
+        db.lock()
+            .unwrap()
+            .execute_batch(
+                "UPDATE thread_mentions SET deleted_at = 1 WHERE quote = '删除引用';
+             UPDATE entries SET deleted_at = 1 WHERE body = '删除日记';
+             UPDATE threads SET deleted_at = 1 WHERE name = '删除主题';
+             UPDATE threads SET status = 'archived' WHERE name = '归档';
+             UPDATE threads SET status = 'dormant' WHERE name = '休眠';",
+            )
+            .unwrap();
+        assert!(
+            db.get_week("2026-12-07", "2026-12-13")
+                .unwrap()
+                .threads
+                .is_empty()
+        );
     }
 
     #[test]

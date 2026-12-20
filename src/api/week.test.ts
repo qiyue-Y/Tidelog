@@ -16,7 +16,10 @@ const view: WeekView = {
   weekEnd: "2026-12-13",
   days: [],
   restCount: 0,
-  threads: [],
+  threads: [{
+    id: "topic", name: "实验", kind: "event", mentionCount: 1, lastDate: "2026-12-07",
+    quotes: [{ entryId: "entry", date: "2026-12-07", quote: "记录参数" }],
+  }],
   repeatedWords: [],
 };
 

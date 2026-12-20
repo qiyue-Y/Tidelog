@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Tidelog 产品需求文档 v0.16</title>
+<title>Tidelog 产品需求文档 v0.18</title>
 <style>
 :root{
   --paper:#FBFAF8;
@@ -140,7 +140,7 @@ textarea:focus,input:focus,button:focus-visible{outline:2px solid var(--accent);
 
 <main>
 <header>
-  <div class="kicker">Product Requirements · v0.16</div>
+  <div class="kicker">Product Requirements · v0.18</div>
   <h1>Tidelog</h1>
   <p class="lede">个人日记与复盘应用。日记照常自由地写，复盘只做短的评述；两者并行，互不吞并。每周一次压缩，每一条反复出现的问题沿时间累积成一条线。</p>
   <div class="meta">
@@ -411,72 +411,44 @@ textarea:focus,input:focus,button:focus-visible{outline:2px solid var(--accent);
 
 <p><strong>触发。</strong>周期结束后的第一次打开，或手动进入。周界线为周一 00:00 至周日 23:59（受 FR-01 的日边界影响）。</p>
 
-<p><strong>本轮状态（M3，2026-12-15）。</strong>周复盘本地块与交互已落地：可翻看任意历史周（未来周不可进入，当前周标「本周尚未结束」并只统计到逻辑今天）；② 本周动过的线 + 任务归线（两步点选、不归类、可新建线）；③ 反复出现的词（本地分词，不调 AI，无重复时整块不显示）；④ 原文（默认折叠，展开到每天显示正文、任务条目与心情，选中正文片段可「挂到线」）。① 本周做了什么在 AI 接入前显示空态占位；摘要生成与手动填写留待 M4。<span class="tag">v0.16</span></p>
+<p><strong>本轮状态（M3，2026-12-19 阅读优先改版）。</strong>周复盘可翻看任意历史周（未来周不可进入，当前周标「本周尚未结束」并只统计到逻辑今天）。页面按实际内容呈现：周心情可定位当天；任务按日期排列并在任务旁直接选择主题；主题、高频词与每日记录仅在有内容时显示；点击主题可展开关联任务和非任务类日记片段；正文默认预览并逐日展开，可选中片段挂到主题。空周只显示「这周还没有记录」与「去写今天」入口。AI 摘要仍留待 M4，接入前不显示开发占位文案。<span class="tag">v0.18</span></p>
 
-<p><strong>页面固定四块，顺序不变。</strong></p>
+<p><strong>阅读结构。</strong>周导航下按单列呈现心情概览、任务、主题、高频词和每日记录。模块按本周实际数据显隐；无数据时不渲染空卡，休息日不生成空白日记卡。</p>
 
 <table>
-  <thead><tr><th style="width:24%">区块</th><th>内容</th><th>规则</th></tr></thead>
+  <thead><tr><th style="width:24%">内容</th><th>呈现方式</th><th>规则</th></tr></thead>
   <tbody>
     <tr>
-      <td>① 本周做了什么</td>
-      <td>3–5 条概述</td>
-      <td>每条都能追溯到具体的任务条目或原文片段。没有素材时如实显示「本周没有记录任务」，不补写。</td>
+      <td>空周</td>
+      <td>空状态说明与「去写今天」</td>
+      <td>本周截至逻辑今天没有正文、任务和心情时显示；不显示占位卡或空模块。</td>
     </tr>
     <tr>
-      <td>② 本周动过的线</td>
-      <td>每条线一行：名称、本周提及次数、最近一次是几号</td>
-      <td>只列本周有新增提及的线。休眠与归档的线不出现。</td>
+      <td>周心情</td>
+      <td>七天日期与已有心情图标</td>
+      <td>不补默认心情；未来日期禁用。点非未来日期进入今天页并定位该日。</td>
     </tr>
     <tr>
-      <td>③ 反复出现的词</td>
-      <td>最多 5 个词，附出现次数与日期</td>
-      <td><strong>只呈现计数，不做任何解释。</strong>没有重复时不显示这一块。</td>
+      <td>本周任务</td>
+      <td>按日期分组；每项旁显示主题选择器</td>
+      <td>选择主题或「暂不分类」后立即保存；新建主题按需展开输入名称及事件/问题类型。</td>
     </tr>
     <tr>
-      <td>④ 原文</td>
-      <td>默认折叠，可展开到每天</td>
-      <td>原文永远保留，摘要可以被质疑时回查。</td>
+      <td>有本周提及时显示主题统计；点主题可展开任务与日记片段；关键词显示为标签</td>
+      <td>主题详情只读展示本周相关任务及非任务类日记引用；无对应数据则隐藏；关键词只显示词频，不解释、不做词云。</td>
+    </tr>
+    <tr>
+      <td>每日记录</td>
+      <td>按日期显示心情、正文预览与任务</td>
+      <td>正文默认三行并逐日展开；正文片段仍可挂到主题，stale 任务仍标「原文已修改」。</td>
     </tr>
   </tbody>
 </table>
 
-<p><strong>交互：线归属。</strong>本周尚未归属的任务条目需要被归到某条线上。操作是两步：点一条任务，再点一条线；也可以选择「不归类」。归类的对象是任务条目，不是整天的记录。<span class="tag">决策</span></p>
+<p><strong>术语。</strong>页面文案统一使用「主题」，底层数据与接口仍沿用 `thread` /「线」命名；事件/问题只在新建主题时选择。任务主题归属由两步点选改为任务行内即时选择。原文挂主题仍只在每日记录内通过选择正文片段触发。<span class="tag">决策</span>
 
-<p><strong>交互：原文挂线。</strong>「思考」不单独设栏，但它也要能上线。入口只在周复盘的 ④ 原文块：展开到某天后选中一段原文，点「挂到线」，再选一条线即完成，记为该线的一条提及。一周通常只有几次操作，因此不在日记录页提供这个入口，避免每日输入多一道工序。<span class="tag">v0.2</span></p>
 
-<div class="demo">
-  <div class="demo-bar"><span>界面示意 · FR-04 / FR-05</span><span class="live">点任务，再点线</span></div>
-  <div class="demo-body">
-    <div class="week">
-      <div class="week-col">
-        <h4>本周任务</h4>
-        <div class="wtask" data-task="1">改完第三章的文献综述</div>
-        <div class="wtask" data-task="2">把实验脚本跑通了</div>
-        <div class="wtask" data-task="3">和导师过了一遍开题结构</div>
-        <div class="wtask" data-task="4">整理了上周的访谈录音</div>
-      </div>
-      <div class="week-col">
-        <h4>主题线</h4>
-        <div class="wthread" data-thread="毕设"><span>毕设</span><span class="kind">事件</span></div>
-        <div class="wthread" data-thread="拖延"><span>拖延</span><span class="kind">问题</span></div>
-        <div class="wthread" data-thread="不归类"><span>不归类</span><span class="kind">—</span></div>
-      </div>
-    </div>
-    <div class="week-hint" id="weekHint">先点一条任务，再点一条线。</div>
-    <div class="summary-blocks">
-      <div class="sblock"><span class="sl">① 本周做了什么</span>
-        <ul>
-          <li>推进了毕设第三章，文献综述改完，实验脚本跑通。</li>
-          <li>和导师过了一次开题结构，方向暂时没有改动。</li>
-        </ul>
-      </div>
-      <div class="sblock"><span class="sl">② 反复出现的词</span>
-        <ul><li>拖延 · 5 次（11/2、11/3、11/4、11/6、11/7）</li></ul>
-      </div>
-    </div>
-  </div>
-</div>
+<div class="note"><p><strong>周复盘界面以实现规格为准。</strong>旧版两步归线交互原型已由任务行内主题选择器取代。</p></div>
 
 <p><strong>处理规则。</strong></p>
 <ul>
@@ -740,6 +712,20 @@ textarea:focus,input:focus,button:focus-visible{outline:2px solid var(--accent);
   <thead><tr><th style="width:10%">版本</th><th style="width:16%">日期</th><th>变更</th></tr></thead>
   <tbody>
     <tr>
+      <td>v0.18</td>
+      <td>2026-12-19</td>
+      <td>
+        周主题详情可展开显示该主题本周关联的任务与非任务类日记片段；周查询返回既有提及的只读引用，不新增数据库迁移或写入命令。主题归属保存成功但刷新失败时，保留已加载主题摘要。
+      </td>
+    </tr>
+    <tr>
+      <td>v0.17</td>
+      <td>2026-12-19</td>
+      <td>
+        周复盘改为阅读优先：隐藏 AI 未接入占位，空周只显示「去写今天」；任务行内即时选择主题；无内容区块隐藏；周心情支持跳转日期；每日原文默认预览并逐日展开。仅调整页面表达与交互，不改变本地数据契约。
+      </td>
+    </tr>
+    <tr>
       <td>v0.16</td>
       <td>2026-12-15</td>
       <td>
@@ -947,36 +933,6 @@ textarea:focus,input:focus,button:focus-visible{outline:2px solid var(--accent);
       b.textContent = '已收下';
     });
   }
-
-  // week linking demo
-  var weekHint = root.getElementById('weekHint');
-  var selTask = null;
-  var wtasks = root.querySelectorAll('.wtask');
-  var wthreads = root.querySelectorAll('.wthread');
-
-  wtasks.forEach(function(t){
-    t.addEventListener('click', function(){
-      wtasks.forEach(function(x){ x.classList.remove('sel'); });
-      t.classList.add('sel');
-      selTask = t;
-      if (weekHint) weekHint.textContent = '已选任务：' + t.textContent.trim() + '，再点一条线。';
-    });
-  });
-
-  wthreads.forEach(function(th){
-    th.addEventListener('click', function(){
-      if (!selTask) {
-        if (weekHint) weekHint.textContent = '先点一条任务，再点一条线。';
-        return;
-      }
-      var name = th.getAttribute('data-thread');
-      selTask.classList.remove('sel');
-      selTask.classList.add('linked');
-      selTask.textContent = selTask.textContent.trim() + '　→ ' + name;
-      if (weekHint) weekHint.textContent = '已归到「' + name + '」。';
-      selTask = null;
-    });
-  });
 
   // toc active state
   var links = Array.prototype.slice.call(root.querySelectorAll('#toc a'));

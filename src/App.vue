@@ -445,6 +445,12 @@ function goToday() {
   else view.value = "today";
 }
 
+function openWeekDate(date?: string) {
+  view.value = "today";
+  if (date) onDateSelected(date);
+  else void switchDate();
+}
+
 async function openPage(target: "week" | "settings") {
   if (dateBusy.value) return;
   if (view.value === "today") {
@@ -870,12 +876,12 @@ onBeforeUnmount(() => {
             </svg>
             <span class="nav-text">本周</span>
           </button>
-          <button class="nav-item" type="button" disabled title="后续轮次">
+          <button class="nav-item" type="button" disabled title="主题">
             <svg viewBox="0 0 24 24">
               <path d="M10 13a5 5 0 0 0 7.5.5l2-2a5 5 0 0 0-7-7l-1.2 1.2" />
               <path d="M14 11a5 5 0 0 0-7.5-.5l-2 2a5 5 0 0 0 7 7l1.2-1.2" />
             </svg>
-            <span class="nav-text">线</span>
+            <span class="nav-text">主题</span>
           </button>
           <button
             class="nav-item"
@@ -1134,7 +1140,7 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
-        <WeekView v-if="view === 'week'" />
+        <WeekView v-if="view === 'week'" @open-date="openWeekDate" />
 
         <div v-else-if="view === 'settings'" class="page settings-page">
           <div class="day-row">

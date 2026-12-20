@@ -1,12 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import { getLogicalDate } from "../api/entries";
-import {
-  getWeek,
-  type WeekDay,
-  type WeekTask,
-  type WeekView,
-} from "../api/week";
+import { getWeek, type WeekTask, type WeekView } from "../api/week";
 import {
   addMention,
   assignTaskThread,
@@ -16,263 +11,183 @@ import {
   type ThreadKind,
 } from "../api/threads";
 import { shiftDate } from "../lib/date";
+import MoodFace from "./MoodFace.vue";
 
-type LoadState = "loading" | "ready" | "error";
-
-const MOODS = ["很低", "偏低", "一般", "不错", "很好"] as const;
-const WEEKDAYS = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
-const KINDS: Array<{ value: ThreadKind; label: string }> = [
-  { value: "event", label: "事件" },
-  { value: "issue", label: "问题" },
-];
-
+const emit = defineEmits<{ openDate: [date?: string] }>();
+const MOODS = ["很低", "偏低", "一般", "不错", "很好"];
+const WEEKDAYS = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
 const week = ref<WeekView | null>(null);
 const weekStart = ref("");
 const currentWeekStart = ref("");
-const loadState = ref<LoadState>("loading");
 const loadError = ref("");
+const refreshError = ref("");
 const threads = ref<ThreadCard[]>([]);
-
-const selectedTaskId = ref<string | null>(null);
-const actionBusy = ref(false);
-const actionError = ref("");
-
-const newThreadName = ref("");
-const newThreadKind = ref<ThreadKind>("event");
-const newThreadBusy = ref(false);
-const newThreadError = ref("");
-
-const expandedOrigin = ref(false);
-const pendingQuote = ref<{ entryId: string; date: string; quote: string } | null>(
-  null,
-);
+const busy = ref(false);
+const taskError = ref<{ id: string; message: string } | null>(null);
+const draft = ref<{ taskId: string; name: string; kind: ThreadKind; created?: ThreadCard } | null>(null);
+const expanded = ref<Record<string, boolean>>({});
+const longDays = ref<string[]>([]);
+const pendingQuote = ref<{ entryId: string; date: string; quote: string } | null>(null);
 const pickingThreadForQuote = ref(false);
-const mentionBusy = ref(false);
 const mentionError = ref("");
 const quoteBar = ref<HTMLElement | null>(null);
 const weekPage = ref<HTMLElement | null>(null);
 let quoteRange: Range | null = null;
 let observer: ResizeObserver | undefined;
 
-let loadToken = 0;
-
-const isCurrentWeek = computed(
-  () => !!weekStart.value && weekStart.value === currentWeekStart.value,
-);
-const navDisabled = computed(() => loadState.value !== "ready" || !week.value);
-const canGoNext = computed(
-  () =>
-    !!week.value &&
-    !isCurrentWeek.value &&
-    weekStart.value < currentWeekStart.value,
-);
-const weekLabel = computed(() => {
-  if (!week.value) return "周复盘";
-  return `${formatMonthDay(week.value.weekStart)} – ${formatMonthDay(week.value.weekEnd)}`;
-});
+const isCurrentWeek = computed(() => weekStart.value === currentWeekStart.value);
 const weekMeta = computed(() => {
   if (!week.value) return "";
-  const startYear = week.value.weekStart.slice(0, 4);
-  const endYear = week.value.weekEnd.slice(0, 4);
-  return startYear === endYear ? startYear : `${startYear}–${endYear}`;
+  const start = week.value.weekStart.slice(0, 4);
+  const end = week.value.weekEnd.slice(0, 4);
+  return start === end ? start : `${start}–${end}`;
 });
-const tasks = computed<WeekTask[]>(
-  () => week.value?.days.flatMap((day) => day.tasks) ?? [],
-);
-const originDays = computed<WeekDay[]>(
-  () => week.value?.days.filter((day) => day.state !== "future") ?? [],
-);
+const records = computed(() => week.value?.days.filter(day =>
+  day.state !== "future" && (day.body.trim() || day.tasks.length || day.mood !== null),
+) ?? []);
+const taskDays = computed(() => records.value.filter(day => day.tasks.length));
+const summaries = computed(() => {
+  const tasks = taskDays.value.flatMap(day => day.tasks);
+  return week.value?.threads.filter(thread => thread.mentionCount > 0).map(thread => ({
+    ...thread,
+    tasks: tasks.filter(task => task.threadId === thread.id),
+  })) ?? [];
+});
 
 function errorMessage(error: unknown): string {
-  if (error instanceof Error) return error.message;
-  if (typeof error === "string") return error;
-  if (
-    error &&
-    typeof error === "object" &&
-    "message" in error &&
-    typeof (error as { message: unknown }).message === "string"
-  ) {
-    return (error as { message: string }).message;
-  }
-  return String(error);
-}
-
-function parseParts(date: string): [number, number, number] | null {
-  const [year, month, day] = date.split("-").map(Number);
-  if (!year || !month || !day) return null;
-  return [year, month, day];
+  const message = error && typeof error === "object" && "message" in error
+    ? String(error.message) : String(error);
+  return message.replace(/^(线)(?=名称|类型|不存在)|(?<=同名的|活跃的)线$/g, "主题");
 }
 
 function formatMonthDay(date: string): string {
-  const parts = parseParts(date);
-  if (!parts) return date;
-  return `${parts[1]} 月 ${parts[2]} 日`;
+  const [, month, day] = date.split("-").map(Number);
+  return `${month} 月 ${day} 日`;
 }
 
 function shortDate(date: string): string {
-  const parts = parseParts(date);
-  if (!parts) return date;
-  return `${String(parts[1]).padStart(2, "0")}/${String(parts[2]).padStart(2, "0")}`;
+  return date.slice(5).replace("-", "/");
 }
 
 function weekdayLabel(date: string): string {
-  const parts = parseParts(date);
-  if (!parts) return "";
-  const dayIndex = (new Date(parts[0], parts[1] - 1, parts[2]).getDay() + 6) % 7;
-  return WEEKDAYS[dayIndex] ?? "";
+  return WEEKDAYS[new Date(`${date}T00:00:00`).getDay()];
 }
 
 function dayLabel(date: string): string {
   return `${formatMonthDay(date)} · ${weekdayLabel(date)}`;
 }
 
-function kindLabel(kind: string): string {
-  return kind === "issue" ? "问题" : "事件";
-}
+const quotePreview = computed(() => {
+  const chars = Array.from(pendingQuote.value?.quote ?? "");
+  return chars.length > 26 ? `${chars.slice(0, 26).join("")}…` : chars.join("");
+});
 
-function threadName(id: string | null): string {
-  if (!id) return "";
-  return threads.value.find((thread) => thread.id === id)?.name ?? "未找到的线";
-}
-
-function quotePreview(text: string): string {
-  const chars = Array.from(text);
-  if (chars.length <= 26) return text;
-  return `${chars.slice(0, 26).join("")}…`;
-}
-
-function clearSelection() {
-  window.getSelection()?.removeAllRanges();
-}
-
-function resetInteraction() {
-  selectedTaskId.value = null;
-  actionError.value = "";
-  newThreadError.value = "";
-  expandedOrigin.value = false;
-  clearPendingQuote();
-}
-
-async function loadWeek(start: string) {
-  const token = ++loadToken;
-  loadState.value = "loading";
-  loadError.value = "";
+async function loadWeek(start?: string) {
+  if (busy.value) return;
+  busy.value = true;
   week.value = null;
-  resetInteraction();
+  loadError.value = refreshError.value = "";
+  taskError.value = draft.value = null;
+  expanded.value = {};
+  longDays.value = [];
+  clearPendingQuote();
+  weekPage.value?.parentElement?.scrollTo(0, 0);
   try {
+    if (!start) currentWeekStart.value = (await getLogicalDate()).weekStart;
+    weekStart.value = start || currentWeekStart.value;
     const [view, threadList] = await Promise.all([
-      getWeek(start),
-      listThreads("active"),
+      getWeek(weekStart.value), listThreads("active"),
     ]);
-    if (token !== loadToken) return;
     week.value = view;
-    weekStart.value = view.weekStart;
     threads.value = threadList;
-    loadState.value = "ready";
   } catch (error) {
-    if (token !== loadToken) return;
-    loadState.value = "error";
-    loadError.value = errorMessage(error);
+    loadError.value = `读取周复盘失败：${errorMessage(error)}`;
+  } finally {
+    busy.value = false;
   }
 }
 
-async function init() {
-  try {
-    const logical = await getLogicalDate();
-    currentWeekStart.value = logical.weekStart;
-    await loadWeek(logical.weekStart);
-  } catch (error) {
-    loadState.value = "error";
-    loadError.value = errorMessage(error);
-  }
-}
-
+// 写入已成功，重读失败时不要把它报成保存失败或重复提交。
 async function refreshWeek() {
-  const start = weekStart.value;
-  if (!start) return;
-  const token = loadToken;
-  const view = await getWeek(start);
-  if (token === loadToken) {
-    week.value = view;
-  }
-}
-
-function goPrevious() {
-  if (navDisabled.value || !weekStart.value) return;
-  void loadWeek(shiftDate(weekStart.value, -7));
-}
-
-function goNext() {
-  if (navDisabled.value || !canGoNext.value) return;
-  void loadWeek(shiftDate(weekStart.value, 7));
-}
-
-function goCurrent() {
-  if (navDisabled.value || !currentWeekStart.value || isCurrentWeek.value) {
-    return;
-  }
-  void loadWeek(currentWeekStart.value);
-}
-
-function selectTask(task: WeekTask) {
-  if (actionBusy.value) return;
-  actionError.value = "";
-  selectedTaskId.value = selectedTaskId.value === task.id ? null : task.id;
-}
-
-async function assignTo(threadId: string | null) {
-  if (actionBusy.value) return;
-  if (!selectedTaskId.value) {
-    actionError.value = "先点一条任务，再点一条线。";
-    return;
-  }
-  actionBusy.value = true;
-  actionError.value = "";
+  busy.value = true;
   try {
-    await assignTaskThread(selectedTaskId.value, threadId);
-    selectedTaskId.value = null;
+    week.value = await getWeek(weekStart.value);
+    refreshError.value = "";
+  } catch (error) {
+    refreshError.value = `已保存，刷新本周主题失败：${errorMessage(error)}`;
+  } finally {
+    busy.value = false;
+  }
+}
+
+function chooseThread(event: Event, task: WeekTask) {
+  const select = event.target as HTMLSelectElement;
+  const choice = select.value;
+  select.value = task.threadId ?? "";
+  taskError.value = null;
+  draft.value = null;
+  if (choice === "new") {
+    draft.value = { taskId: task.id, name: "", kind: "event" };
+    void nextTick(() => weekPage.value?.querySelector<HTMLInputElement>(".new-thread input")?.focus());
+  } else {
+    void assignTo(task, choice === "none" ? null : choice);
+  }
+}
+
+function closeForm() {
+  draft.value = null;
+  taskError.value = null;
+}
+
+async function assignTo(task: WeekTask, threadId?: string | null) {
+  if (busy.value) return;
+  busy.value = true;
+  taskError.value = null;
+  try {
+    if (threadId === undefined) {
+      const form = draft.value;
+      if (!form || form.taskId !== task.id) return;
+      const name = form.name.trim();
+      if (!name) {
+        taskError.value = { id: task.id, message: "请输入主题名称" };
+        return;
+      }
+      // 新建成功但归属失败时，重试只补第二步。
+      if (form.created?.name !== name || form.created.kind !== form.kind) {
+        form.created = await createThread(name, form.kind);
+        threads.value.push(form.created);
+      }
+      threadId = form.created.id;
+    }
+    const saved = await assignTaskThread(task.id, threadId);
+    task.threadId = saved.threadId;
+    closeForm();
     await refreshWeek();
   } catch (error) {
-    actionError.value = `归线失败：${errorMessage(error)}`;
+    const action = threadId === undefined ? "新建主题" : "保存主题";
+    taskError.value = { id: task.id, message: `${action}失败：${errorMessage(error)}` };
   } finally {
-    actionBusy.value = false;
+    busy.value = false;
   }
 }
 
-async function submitNewThread() {
-  const name = newThreadName.value.trim();
-  if (!name) {
-    newThreadError.value = "请输入线名称";
-    return;
-  }
-  if (newThreadBusy.value) return;
-  newThreadBusy.value = true;
-  newThreadError.value = "";
-  try {
-    const created = await createThread(name, newThreadKind.value);
-    threads.value = [...threads.value, created];
-    newThreadName.value = "";
-  } catch (error) {
-    newThreadError.value = `新建线失败：${errorMessage(error)}`;
-  } finally {
-    newThreadBusy.value = false;
-  }
+function measurePreviews() {
+  const bodies = weekPage.value?.querySelectorAll<HTMLElement>(".origin-body.preview");
+  if (bodies) longDays.value = Array.from(bodies)
+    .filter(body => body.scrollHeight > body.clientHeight)
+    .map(body => body.dataset.date!);
+  positionQuote();
 }
 
-function onNewThreadKeydown(event: KeyboardEvent) {
-  if (event.isComposing || event.key !== "Enter") return;
-  event.preventDefault();
-  void submitNewThread();
-}
-
-function toggleOrigin() {
-  expandedOrigin.value = !expandedOrigin.value;
+function toggleDay(date: string) {
   clearPendingQuote();
+  expanded.value[date] = !expanded.value[date];
+  void nextTick(measurePreviews);
 }
 
 function clearPendingQuote() {
   resetQuote();
-  clearSelection();
+  window.getSelection()?.removeAllRanges();
 }
 
 function resetQuote() {
@@ -284,20 +199,17 @@ function resetQuote() {
 
 async function confirmMention(threadId: string) {
   const selected = pendingQuote.value;
-  if (!selected || mentionBusy.value) return;
-  mentionBusy.value = true;
+  if (!selected || busy.value) return;
+  busy.value = true;
   mentionError.value = "";
   try {
     await addMention(threadId, selected.entryId, selected.quote);
-    if (pendingQuote.value !== selected) return;
+    clearPendingQuote();
     await refreshWeek();
-    if (pendingQuote.value === selected) clearPendingQuote();
   } catch (error) {
-    if (pendingQuote.value === selected) {
-      mentionError.value = `挂线失败：${errorMessage(error)}`;
-    }
+    mentionError.value = `添加到主题失败：${errorMessage(error)}`;
   } finally {
-    mentionBusy.value = false;
+    busy.value = false;
   }
 }
 
@@ -327,7 +239,7 @@ function positionQuote() {
 }
 
 function onSelectionChange() {
-  if (!expandedOrigin.value || mentionBusy.value) return;
+  if (busy.value) return;
   const selection = window.getSelection();
   if (!selection || selection.isCollapsed || selection.rangeCount !== 1) {
     if (!quoteBar.value?.contains(document.activeElement)) resetQuote();
@@ -353,9 +265,9 @@ onMounted(() => {
   document.addEventListener("selectionchange", onSelectionChange);
   document.addEventListener("scroll", positionQuote, true);
   window.addEventListener("resize", positionQuote);
-  observer = new ResizeObserver(positionQuote);
+  observer = new ResizeObserver(measurePreviews);
   if (weekPage.value) observer.observe(weekPage.value);
-  void init();
+  void loadWeek();
 });
 
 onBeforeUnmount(() => {
@@ -368,317 +280,152 @@ onBeforeUnmount(() => {
 
 <template>
   <div ref="weekPage" class="week-page">
-    <div class="week-head">
-      <button
-        class="icon-button"
-        type="button"
-        aria-label="前一周"
-        title="前一周"
-        :disabled="navDisabled"
-        @click="goPrevious"
-      >
+    <header class="week-head">
+      <button class="icon-button" type="button" aria-label="前一周" title="前一周"
+        :disabled="busy || !week" @click="loadWeek(shiftDate(weekStart, -7))">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6" /></svg>
+      </button>
+      <h1>{{ week ? `${formatMonthDay(week.weekStart)} – ${formatMonthDay(week.weekEnd)}` : '周复盘' }}</h1>
+      <span class="year">{{ weekMeta }}</span>
+      <button class="icon-button" type="button" aria-label="后一周" title="后一周"
+        :disabled="busy || !week || weekStart >= currentWeekStart" @click="loadWeek(shiftDate(weekStart, 7))">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
+      </button>
+      <button v-if="week && !isCurrentWeek" class="icon-button" type="button" aria-label="回到本周"
+        title="回到本周" :disabled="busy" @click="loadWeek()">
         <svg viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M15 6l-6 6 6 6" />
+          <path d="M9 14l-4-4 4-4" /><path d="M5 10h9a5 5 0 0 1 0 10h-3" />
         </svg>
       </button>
-      <div class="week-heading">
-        <h1>{{ weekLabel }}</h1>
-        <span class="wd">{{ weekMeta }}</span>
-      </div>
-      <button
-        class="icon-button"
-        type="button"
-        aria-label="后一周"
-        title="后一周"
-        :disabled="navDisabled || !canGoNext"
-        @click="goNext"
-      >
-        <svg viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M9 6l6 6-6 6" />
-        </svg>
-      </button>
-      <button
-        v-if="!!weekStart && !isCurrentWeek"
-        class="icon-button"
-        type="button"
-        aria-label="回到本周"
-        title="回到本周"
-        :disabled="navDisabled"
-        @click="goCurrent"
-      >
-        <svg viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M9 14l-4-4 4-4" />
-          <path d="M5 10h9a5 5 0 0 1 0 10h-3" />
-        </svg>
-      </button>
-      <span
-        v-if="isCurrentWeek && loadState === 'ready'"
-        class="week-badge"
-      >
-        本周尚未结束
-      </span>
-    </div>
+      <span v-if="week && isCurrentWeek" class="week-badge">本周尚未结束</span>
+    </header>
 
-    <p v-if="loadState === 'error'" class="week-error">
-      读取周复盘失败：{{ loadError }}
+    <p v-if="loadError" role="alert">
+      {{ loadError }} <button type="button" @click="loadWeek(weekStart)">重试</button>
     </p>
-    <p v-else-if="loadState === 'loading'" class="week-loading">
-      正在读取这一周…
-    </p>
+    <p v-else-if="!week" role="status">正在读取这一周…</p>
+    <section v-else-if="!records.length" class="empty-week">
+      <h2>这周还没有记录</h2>
+      <p>写下今天发生的事，就能在这里回顾。</p>
+      <button type="button" class="primary" @click="emit('openDate')">去写今天</button>
+    </section>
+    <template v-else>
+      <nav class="week-moods" aria-label="周心情">
+        <button v-for="day in week.days" :key="day.date" type="button"
+          :disabled="day.state === 'future' || busy"
+          :aria-label="dayLabel(day.date) + (day.mood && day.state !== 'future' ? `，心情：${MOODS[day.mood - 1]}` : '')"
+          @click="emit('openDate', day.date)">
+          <span>{{ weekdayLabel(day.date) }}</span>
+          <time :datetime="day.date">{{ shortDate(day.date) }}</time>
+          <MoodFace v-if="day.mood && day.state !== 'future'" :level="day.mood - 1" />
+        </button>
+      </nav>
 
-    <template v-if="week">
-      <section class="card week-card">
-        <div class="card-head"><span class="label">本周做了什么</span></div>
-        <p class="placeholder">本周摘要将在接入 AI 后提供。</p>
+      <section v-if="taskDays.length" class="card">
+        <h2>本周任务</h2>
+        <div v-for="day in taskDays" :key="day.date" class="task-day">
+          <h3>{{ dayLabel(day.date) }}</h3>
+          <div v-for="task in day.tasks" :key="task.id" class="task-row">
+            <div class="task-line">
+              <span>{{ task.text }} <small v-if="task.stale">原文已修改</small></span>
+              <select class="thread-picker" :aria-label="`${task.text}的主题`" :value="task.threadId ?? ''"
+                :disabled="busy" @change="chooseThread($event, task)">
+                <option disabled value="">添加主题</option>
+                <option v-if="task.threadId && !threads.some(t => t.id === task.threadId)" disabled :value="task.threadId">主题不可用</option>
+                <option v-for="thread in threads" :key="thread.id" :value="thread.id">{{ thread.name }}</option>
+                <option value="none">暂不分类</option>
+                <option value="new">新建主题</option>
+              </select>
+            </div>
+            <form v-if="draft?.taskId === task.id" class="new-thread" @submit.prevent="assignTo(task)"
+              @keydown.esc="!busy && closeForm()">
+              <input v-model="draft.name" aria-label="主题名称" placeholder="主题名称" maxlength="40" :disabled="busy" />
+              <select v-model="draft.kind" aria-label="主题类型" :disabled="busy">
+                <option value="event">事件</option><option value="issue">问题</option>
+              </select>
+              <button type="submit" :disabled="busy">{{ draft.created ? '保存归属' : '创建并归属' }}</button>
+              <button type="button" class="subtle" :disabled="busy" @click="closeForm">取消</button>
+              <p v-if="taskError?.id === task.id" role="alert">{{ taskError.message }}</p>
+            </form>
+            <p v-else-if="taskError?.id === task.id" role="alert">{{ taskError.message }}</p>
+          </div>
+        </div>
       </section>
 
-      <section class="card week-card">
-        <div class="card-head"><span class="label">本周动过的线</span></div>
-        <div v-if="week.threads.length === 0" class="empty-text">
-          本周还没有动过的线。
+      <p v-if="refreshError" role="alert">
+        {{ refreshError }} <button type="button" :disabled="busy" @click="refreshWeek">重试</button>
+      </p>
+      <section v-if="summaries.length" class="card week-threads">
+        <h2>本周主题</h2>
+        <div v-for="thread in summaries" :key="thread.id" class="thread-row">
+          <details v-if="thread.tasks.length || thread.quotes.length">
+            <summary>{{ thread.name }}</summary>
+            <template v-if="thread.tasks.length">
+              <h3>关联任务</h3>
+              <ul>
+                <li v-for="task in thread.tasks" :key="task.id">
+                  <small>{{ shortDate(task.date) }}</small> {{ task.text }} <small v-if="task.stale">原文已修改</small>
+                </li>
+              </ul>
+            </template>
+            <template v-if="thread.quotes.length">
+              <h3>日记片段</h3>
+              <ul>
+                <li v-for="item in thread.quotes" :key="`${item.entryId}:${item.quote}`">
+                  <small>{{ shortDate(item.date) }}</small> <span class="excerpt">{{ item.quote }}</span>
+                </li>
+              </ul>
+            </template>
+          </details>
+          <span v-else>{{ thread.name }}</span>
+          <small>提及 {{ thread.mentionCount }} 次 · 最近 {{ shortDate(thread.lastDate) }}</small>
         </div>
-        <div v-else class="week-threads" role="list">
-          <div
-            v-for="thread in week.threads"
-            :key="thread.id"
-            class="week-thread-row"
-            role="listitem"
-          >
-            <span class="thread-name">{{ thread.name }}</span>
-            <span class="thread-kind">{{ kindLabel(thread.kind) }}</span>
-            <span class="thread-stat">
-              本周 {{ thread.mentionCount }} 次 · 最近 {{ shortDate(thread.lastDate) }}
-            </span>
-          </div>
-        </div>
-
-        <div class="week-divider"></div>
-
-        <div class="card-head assign-head">
-          <span class="label">归线</span>
-          <span class="assign-hint">先点一条任务，再点一条线。</span>
-        </div>
-        <div class="assign-grid">
-          <div class="assign-col">
-            <div class="col-label">本周任务</div>
-            <div v-if="tasks.length === 0" class="empty-text">
-              本周还没有任务条目。
-            </div>
-            <div v-else class="assign-tasks" role="list">
-              <div
-                v-for="task in tasks"
-                :key="task.id"
-                class="assign-task-row"
-                role="listitem"
-              >
-                <button
-                  class="assign-task"
-                  :class="{ selected: selectedTaskId === task.id }"
-                  type="button"
-                  :aria-pressed="selectedTaskId === task.id"
-                  :disabled="actionBusy"
-                  @click="selectTask(task)"
-                >
-                  <span class="task-date">{{ shortDate(task.date) }}</span>
-                  <span class="task-detail">
-                    <span class="task-text">{{ task.text }}</span>
-                    <span v-if="task.stale" class="task-stale">原文已修改</span>
-                    <span v-if="task.threadId" class="task-thread">
-                      → {{ threadName(task.threadId) }}
-                    </span>
-                  </span>
-                </button>
-              </div>
-            </div>
-          </div>
-
-          <div class="assign-col">
-            <div class="col-label">主题线</div>
-            <div class="thread-picker" role="list">
-              <button
-                v-for="thread in threads"
-                :key="thread.id"
-                class="thread-option"
-                type="button"
-                :disabled="actionBusy"
-                @click="assignTo(thread.id)"
-              >
-                <span class="thread-name">{{ thread.name }}</span>
-                <span class="thread-kind">{{ kindLabel(thread.kind) }}</span>
-              </button>
-              <button
-                class="thread-option none"
-                type="button"
-                :disabled="actionBusy"
-                @click="assignTo(null)"
-              >
-                <span class="thread-name">不归类</span>
-              </button>
-            </div>
-            <div v-if="threads.length === 0" class="empty-text">
-              还没有线，先在下面新建一条。
-            </div>
-            <div class="new-thread">
-              <input
-                v-model="newThreadName"
-                class="new-thread-input"
-                type="text"
-                maxlength="40"
-                placeholder="新建线名称"
-                :disabled="newThreadBusy"
-                @keydown="onNewThreadKeydown"
-              />
-              <div class="kind-seg" role="radiogroup" aria-label="线类型">
-                <button
-                  v-for="kind in KINDS"
-                  :key="kind.value"
-                  type="button"
-                  role="radio"
-                  :aria-checked="newThreadKind === kind.value"
-                  :disabled="newThreadBusy"
-                  @click="newThreadKind = kind.value"
-                >
-                  {{ kind.label }}
-                </button>
-              </div>
-              <button
-                class="mini-add"
-                type="button"
-                :disabled="newThreadBusy"
-                @click="submitNewThread"
-              >
-                添加
-              </button>
-            </div>
-            <p v-if="newThreadError" class="inline-error" role="status">
-              {{ newThreadError }}
-            </p>
-          </div>
-        </div>
-        <p v-if="actionError" class="inline-error" role="status">
-          {{ actionError }}
-        </p>
       </section>
 
-      <section v-if="week.repeatedWords.length > 0" class="card week-card">
-        <div class="card-head"><span class="label">反复出现的词</span></div>
+      <section v-if="week.repeatedWords.length" class="words">
+        <h2>反复出现的词</h2>
         <ul class="word-list">
-          <li
-            v-for="item in week.repeatedWords"
-            :key="item.word"
-            class="word-row"
-          >
-            <span class="word-text">{{ item.word }}</span>
-            <span class="word-count">{{ item.count }} 次</span>
-            <span class="word-dates">
-              （{{ item.dates.map(shortDate).join("、") }}）
-            </span>
+          <li v-for="item in week.repeatedWords" :key="item.word" :title="item.dates.map(shortDate).join('、')">
+            {{ item.word }} <small>{{ item.count }} 次</small>
           </li>
         </ul>
       </section>
 
-      <section class="card week-card">
-        <div class="card-head origin-head">
-          <span class="label">原文</span>
-          <button
-            class="toggle-button"
-            type="button"
-            :aria-expanded="expandedOrigin"
-            @click="toggleOrigin"
-          >
-            {{ expandedOrigin ? "收起" : "展开" }}
-          </button>
-        </div>
-
-        <div v-if="expandedOrigin" class="week-origin">
-          <div v-if="pendingQuote" ref="quoteBar" class="quote-bar" @mousedown.prevent>
-            <span class="quote-label">
-              {{ shortDate(pendingQuote.date) }} 已选：「{{ quotePreview(pendingQuote.quote) }}」
+      <section class="week-origin">
+        <h2>每日记录</h2>
+        <article v-for="day in records" :key="day.date" class="card origin-day">
+          <h3>
+            {{ dayLabel(day.date) }}
+            <span v-if="day.mood" role="img" :aria-label="`心情：${MOODS[day.mood - 1]}`" :title="MOODS[day.mood - 1]">
+              <MoodFace :level="day.mood - 1" />
             </span>
-            <template v-if="!pickingThreadForQuote">
-              <button
-                class="link-button"
-                type="button"
-                @click="pickingThreadForQuote = true"
-              >
-                挂到线
-              </button>
-              <button
-                class="link-button subtle"
-                type="button"
-                @click="clearPendingQuote"
-              >
-                取消
-              </button>
-            </template>
-            <template v-else>
-              <div class="quote-thread-picker">
-                <button
-                  v-for="thread in threads"
-                  :key="thread.id"
-                  class="link-button"
-                  type="button"
-                  :disabled="mentionBusy"
-                  @click="confirmMention(thread.id)"
-                >
-                  {{ thread.name }}
-                </button>
-                <button
-                  class="link-button subtle"
-                  type="button"
-                  :disabled="mentionBusy"
-                  @click="pickingThreadForQuote = false"
-                >
-                  返回
-                </button>
-              </div>
-              <span v-if="threads.length === 0" class="empty-text">
-                还没有线，先在上方新建一条线。
-              </span>
-              <button
-                class="link-button subtle"
-                type="button"
-                :disabled="mentionBusy"
-                @click="clearPendingQuote"
-              >取消</button>
-            </template>
-            <p v-if="mentionError" class="inline-error" role="status">
-              {{ mentionError }}
-            </p>
-          </div>
-
-          <div
-            v-for="day in originDays"
-            :key="day.date"
-            class="origin-day"
-          >
-            <div class="origin-day-head">
-              <span class="origin-date">{{ dayLabel(day.date) }}</span>
-              <span v-if="day.state === 'rest'" class="state-badge">休息日</span>
-              <span v-else-if="day.state === 'tasks_only'" class="state-badge">
-                仅任务
-              </span>
+          </h3>
+          <template v-if="day.body.trim()">
+            <div class="origin-body" :class="{ preview: !expanded[day.date] }" :id="`body-${day.date}`"
+              :data-entry-id="day.entryId" :data-date="day.date" tabindex="0">{{ day.body }}</div>
+            <button v-if="expanded[day.date] || longDays.includes(day.date)" type="button" class="toggle-button"
+              :aria-controls="`body-${day.date}`" :aria-expanded="!!expanded[day.date]" @click="toggleDay(day.date)">
+              {{ expanded[day.date] ? '收起' : '展开全文' }}
+            </button>
+          </template>
+          <ul v-if="day.tasks.length">
+            <li v-for="task in day.tasks" :key="task.id">{{ task.text }} <small v-if="task.stale">原文已修改</small></li>
+          </ul>
+        </article>
+        <div v-if="pendingQuote" ref="quoteBar" class="quote-bar" role="group" aria-label="选中片段"
+          @mousedown.prevent @keydown.esc="clearPendingQuote">
+          <span>{{ shortDate(pendingQuote.date) }} 已选：「{{ quotePreview }}」</span>
+          <button v-if="!pickingThreadForQuote" type="button" @click="pickingThreadForQuote = true">添加到主题</button>
+          <template v-else>
+            <div class="quote-thread-picker">
+              <button v-for="thread in threads" :key="thread.id" type="button" :disabled="busy"
+                @click="confirmMention(thread.id)">{{ thread.name }}</button>
+              <small v-if="!threads.length">暂无主题，可在任务旁新建主题。</small>
+              <button type="button" class="subtle" :disabled="busy" @click="pickingThreadForQuote = false">返回</button>
             </div>
-            <p v-if="day.mood" class="origin-mood">
-              心情：{{ MOODS[day.mood - 1] ?? "" }}
-            </p>
-            <div
-              v-if="day.entryId && day.body.trim()"
-              class="origin-body"
-              :data-entry-id="day.entryId"
-              :data-date="day.date"
-            >{{ day.body }}</div>
-            <div v-if="day.tasks.length" class="origin-tasks">
-              <span
-                v-for="task in day.tasks"
-                :key="task.id"
-                class="origin-task"
-                :class="{ stale: task.stale }"
-              >
-                — {{ task.text }}<span v-if="task.stale" class="task-stale">（原文已修改）</span>
-              </span>
-            </div>
-          </div>
+          </template>
+          <button type="button" class="subtle" :disabled="busy" @click="clearPendingQuote">取消</button>
+          <p v-if="mentionError" role="alert">{{ mentionError }}</p>
         </div>
       </section>
     </template>
@@ -691,405 +438,124 @@ onBeforeUnmount(() => {
   margin: 0 auto;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 20px;
+  overflow-wrap: anywhere;
+  font-size: 16px;
 }
-
-.week-head {
+.week-head, h3, .task-line, .thread-row, .new-thread, .words, .word-list,
+.quote-bar, .quote-thread-picker {
   display: flex;
   align-items: center;
   gap: 8px;
-  min-width: 0;
-  flex-wrap: wrap;
-  margin-bottom: 4px;
 }
-.week-heading {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-  min-width: 0;
-  flex-wrap: wrap;
-}
-.week-heading h1 {
-  margin: 0;
-  font-family: var(--font-date);
-  font-size: 34px;
-  line-height: 1.1;
+.week-head, .new-thread, .words, .word-list, .quote-bar, .quote-thread-picker { flex-wrap: wrap; }
+h1, h2, h3, p, ul { margin: 0; }
+h1 {
+  font: 600 34px/1.1 var(--font-date);
   letter-spacing: -0.03em;
-  font-weight: 600;
-  white-space: nowrap;
 }
-.wd {
-  font-size: var(--text-meta);
-  color: var(--muted);
-  font-weight: 500;
-  white-space: nowrap;
-}
+h2 { font-size: 18px; font-weight: 600; }
+h3, small, .year, .empty-week p, [role="status"] { color: var(--muted); }
+h3, small, button, select, input, [role="alert"] { font-size: var(--text-small); }
+h3, .year, .week-badge { font-weight: 500; }
+.year { font-size: var(--text-meta); }
 .week-badge {
   margin-left: auto;
   font-size: var(--text-small);
-  font-weight: 500;
   color: var(--accent);
   background: var(--accent-soft);
   border-radius: 999px;
   padding: 3px 10px;
-  white-space: nowrap;
 }
-.week-error {
-  margin: 0;
-  font-size: var(--text-small);
-  color: #b42318;
+.empty-week { text-align: center; padding: 12vh 0; }
+.empty-week h2 { font-size: 22px; }
+.empty-week p { margin: 8px 0 20px; }
+button:not(.icon-button), select, input {
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--ink);
+  border-radius: var(--r-sm);
+  padding: 5px 10px;
+  max-width: 100%;
+  font-family: inherit;
+  cursor: pointer;
+  overflow-wrap: anywhere;
 }
-html[data-theme="dark"] .week-error { color: #ff8a80; }
-.week-loading {
-  margin: 0;
-  font-size: var(--text-small);
+button:not(.icon-button), summary, .thread-picker { color: var(--accent); }
+button.subtle:not(.icon-button), input::placeholder { color: var(--muted); }
+button:where(:not(.icon-button, .primary)):hover:enabled, select:hover:enabled { background: var(--accent-softer); }
+button.primary:not(.icon-button) {
+  background: var(--accent);
+  color: var(--accent-ink);
+  padding: 8px 20px;
+  font-weight: 500;
+}
+button.primary:hover:enabled { filter: brightness(1.08); }
+button:disabled, select:disabled { opacity: 0.55; cursor: not-allowed; }
+[role="alert"] { flex-basis: 100%; margin-top: 6px; font-weight: 500; }
+.week-moods {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.week-moods button:not(.icon-button) {
+  display: grid;
+  justify-items: center;
+  align-content: start;
+  gap: 3px;
+  padding: 8px 0;
   color: var(--muted);
+  border: 0;
+  background: transparent;
 }
-
+.week-moods time { font: 500 16px var(--font-date); }
+.week-moods time, .mood-face { color: var(--ink); }
+.week-moods button:disabled { cursor: not-allowed; }
 .card {
+  padding: 18px 22px;
   background: var(--card);
   border: 1px solid var(--line-soft);
   border-radius: var(--r-lg);
   box-shadow: var(--shadow-card);
-  transition: background-color 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
 }
-.week-card { padding: 18px 22px 18px; }
-.card-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 10px;
-}
-.label {
-  font-size: var(--text-small);
-  font-weight: 500;
-  color: var(--muted);
-  letter-spacing: 0.02em;
-}
-.placeholder,
-.empty-text {
-  margin: 0;
-  font-size: var(--text-small);
-  color: var(--muted);
-  line-height: 1.6;
-}
-
-.week-threads {
-  display: flex;
-  flex-direction: column;
-}
-.week-thread-row {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-  padding: 7px 0;
-  font-size: 16px;
-}
-.week-thread-row + .week-thread-row {
+.task-day, .origin-day { margin-top: 12px; }
+.task-day + .task-day, .thread-row + .thread-row {
   border-top: 1px solid var(--line-soft);
+  padding-top: 12px;
 }
-.thread-name {
-  min-width: 0;
-  color: var(--ink);
-  font-weight: 500;
-  overflow-wrap: anywhere;
-}
-.thread-kind {
-  font-size: var(--text-small);
-  color: var(--muted);
-  flex: none;
-}
-.thread-stat {
-  margin-left: auto;
-  font-size: var(--text-small);
-  color: var(--muted);
-  white-space: nowrap;
-}
-
-.week-divider {
-  height: 1px;
-  background: var(--line-soft);
-  margin: 14px 0 12px;
-}
-.assign-head { margin-bottom: 8px; }
-.assign-hint {
-  font-size: var(--text-small);
-  color: var(--muted);
-}
-.assign-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 24px;
-}
-.assign-col { min-width: 0; }
-.col-label {
-  font-size: var(--text-small);
-  font-weight: 500;
-  color: var(--muted);
-  margin-bottom: 6px;
-}
-.assign-tasks {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-.assign-task {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  width: calc(100% + 16px);
-  margin: 0 -8px;
-  padding: 6px 8px;
-  border: 1px solid transparent;
-  border-radius: 8px;
-  background: transparent;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-  transition: background-color 0.12s ease, border-color 0.12s ease;
-}
-.assign-task:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--ink) 3%, transparent);
-}
-.assign-task.selected {
-  border-color: var(--accent);
-  background: var(--accent-softer);
-}
-.assign-task:disabled { opacity: 0.6; cursor: not-allowed; }
-.task-date {
-  flex: none;
-  font-family: var(--font-mono);
-  font-size: var(--text-small);
-  color: var(--muted);
-}
-.task-detail {
-  flex: 1;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.task-text {
-  font-size: 16px;
-  line-height: 1.5;
-  color: var(--ink);
-  overflow-wrap: anywhere;
-}
-.task-stale {
-  flex: none;
-  font-size: var(--text-small);
-  color: var(--muted);
-  white-space: nowrap;
-}
-.task-thread {
-  display: block;
-  font-size: var(--text-small);
-  color: var(--accent);
-}
-
-.thread-picker {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.thread-option {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-  width: calc(100% + 16px);
-  margin: 0 -8px;
-  padding: 6px 8px;
-  border: 1px solid transparent;
-  border-radius: 8px;
-  background: transparent;
-  font: inherit;
-  font-size: 16px;
-  text-align: left;
-  cursor: pointer;
-  transition: background-color 0.12s ease;
-}
-.thread-option:hover:not(:disabled) {
-  background: var(--accent-softer);
-}
-.thread-option:disabled { opacity: 0.5; cursor: not-allowed; }
-.thread-option.none .thread-name { color: var(--muted); font-weight: 450; }
-
-.new-thread {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  margin-top: 10px;
-  padding-top: 10px;
-  border-top: 1px solid var(--line-soft);
-}
-.new-thread-input {
-  flex: 1;
-  min-width: 120px;
-  border: 0;
-  background: none;
-  padding: 6px 0;
-  font: inherit;
-  font-size: 16px;
-  color: var(--ink);
-}
-.new-thread-input::placeholder { color: var(--muted); }
-.new-thread-input:disabled { cursor: not-allowed; opacity: 0.6; }
-.kind-seg {
-  display: inline-flex;
-  flex: none;
-  gap: 2px;
-  padding: 2px;
-  border: 1px solid var(--line-soft);
-  border-radius: 8px;
-  background: var(--surface);
-}
-.kind-seg button {
-  padding: 4px 8px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--muted);
-  font: inherit;
-  font-size: var(--text-small);
-  cursor: pointer;
-}
-.kind-seg button[aria-checked="true"] {
-  background: var(--card);
-  color: var(--ink);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.1);
-}
-html[data-theme="dark"] .kind-seg button[aria-checked="true"] {
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
-}
-.mini-add {
-  flex: none;
-  padding: 5px 10px;
-  border: 1px solid var(--line-soft);
-  border-radius: 8px;
-  background: transparent;
-  color: var(--muted);
-  font: inherit;
-  font-size: var(--text-small);
-  cursor: pointer;
-  transition: background-color 0.12s ease, color 0.12s ease;
-}
-.mini-add:hover:not(:disabled) {
-  background: var(--accent-softer);
-  color: var(--accent);
-}
-.mini-add:disabled { opacity: 0.5; cursor: not-allowed; }
-
-.inline-error {
-  margin: 8px 0 0;
-  font-size: var(--text-small);
-  line-height: 1.6;
-  color: #b42318;
-}
-html[data-theme="dark"] .inline-error { color: #ff8a80; }
-
-.word-list {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.word-row {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  flex-wrap: wrap;
-  font-size: 16px;
-}
-.word-text {
-  color: var(--ink);
-  font-weight: 500;
-}
-.word-count {
-  font-size: var(--text-small);
-  color: var(--accent);
-  white-space: nowrap;
-}
-.word-dates {
-  font-size: var(--text-small);
-  color: var(--muted);
-}
-
-.origin-head { margin-bottom: 0; }
-.toggle-button {
-  margin-left: auto;
-  padding: 4px 12px;
-  border: 1px solid var(--line-soft);
-  border-radius: 8px;
-  background: transparent;
-  color: var(--muted);
-  font: inherit;
-  font-size: var(--text-small);
-  cursor: pointer;
-  transition: background-color 0.12s ease, color 0.12s ease;
-}
-.toggle-button:hover {
-  background: var(--accent-softer);
-  color: var(--accent);
-}
-.week-origin {
-  margin-top: 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-.origin-day + .origin-day {
-  padding-top: 14px;
-  border-top: 1px solid var(--line-soft);
-}
-.origin-day-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 4px;
-}
-.origin-date {
-  font-size: var(--text-small);
-  font-weight: 500;
-  color: var(--muted);
-}
-.state-badge {
-  font-size: var(--text-small);
-  color: var(--muted);
-  background: var(--surface);
-  border-radius: 999px;
-  padding: 1px 8px;
-}
-.origin-mood {
-  margin: 2px 0 0;
-  font-size: var(--text-small);
-  color: var(--muted);
-}
+.task-row, .thread-row { margin-top: 8px; }
+.task-line, .thread-row { justify-content: space-between; gap: 16px; }
+.thread-picker { flex: none; max-width: 38%; text-overflow: ellipsis; }
+.new-thread { margin-top: 8px; }
+.new-thread input { flex: 1; min-width: 120px; cursor: text; }
+.thread-row { align-items: baseline; }
+.thread-row > small { flex: none; }
+.thread-row details { min-width: 0; overflow-wrap: anywhere; }
+.thread-row h3 { margin-top: 8px; }
+.excerpt { white-space: pre-wrap; }
+summary { cursor: pointer; }
+ul { padding-left: 1.3em; margin-top: 8px; }
+li::marker { color: var(--muted); }
+.words { gap: 16px; padding: 4px 0; }
+.word-list { margin: 0; padding: 0; list-style: none; }
+.word-list li { padding: 3px 10px; background: var(--surface); border-radius: var(--r-sm); }
+.word-list small { margin-left: 4px; }
 .origin-body {
   margin-top: 6px;
   font-size: 17px;
   line-height: 1.9;
   max-width: 62ch;
   white-space: pre-wrap;
-  overflow-wrap: anywhere;
   user-select: text;
 }
-.origin-tasks {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin-top: 8px;
+.preview {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
 }
-.origin-task {
-  font-size: 16px;
-  line-height: 1.5;
-  color: var(--ink);
-  overflow-wrap: anywhere;
-}
-.origin-task.stale { color: var(--muted); }
-.origin-task .task-stale { margin-left: 4px; }
-
+button.toggle-button:not(.icon-button) { border: 0; padding: 4px 0; }
 .quote-bar {
   position: fixed;
   z-index: 1;
@@ -1097,58 +563,16 @@ html[data-theme="dark"] .inline-error { color: #ff8a80; }
   width: min(420px, 100vw - 16px);
   overflow: auto;
   overscroll-behavior: contain;
-  overflow-wrap: anywhere;
   user-select: none;
   box-shadow: var(--shadow-card);
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
   padding: 8px 12px;
   border: 1px solid var(--line-soft);
-  border-radius: 10px;
+  border-radius: var(--r-btn);
   background: var(--card);
   font-size: var(--text-small);
 }
-.quote-label {
-  color: var(--ink);
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.quote-thread-picker {
-  flex-basis: 100%;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-.link-button {
-  max-width: 100%;
-  overflow-wrap: anywhere;
-  padding: 4px 10px;
-  border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--line-soft));
-  border-radius: 8px;
-  background: var(--card);
-  color: var(--accent);
-  font: inherit;
-  font-size: var(--text-small);
-  cursor: pointer;
-  transition: background-color 0.12s ease;
-}
-.link-button:hover:not(:disabled) { background: var(--accent-soft); }
-.link-button:disabled { opacity: 0.5; cursor: not-allowed; }
-.link-button.subtle {
-  color: var(--muted);
-  border-color: var(--line-soft);
-}
-
+.quote-thread-picker { flex-basis: 100%; min-width: 0; }
 @media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    transition-duration: 0ms !important;
-    animation-duration: 0ms !important;
-  }
+  * { transition-duration: 0ms !important; }
 }
 </style>
