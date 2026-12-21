@@ -1188,12 +1188,12 @@ onBeforeUnmount(() => {
                 class="switch"
                 role="switch"
                 type="button"
+                aria-label="显示任务便签"
                 :aria-checked="stickyEnabled"
                 :disabled="stickyBusy"
                 @click="toggleStickyNote"
               >
                 <span class="track"></span>
-                <span>{{ stickyEnabled ? "已开启" : "已关闭" }}</span>
               </button>
             </div>
             <p v-if="stickyError" class="settings-error" role="status">
@@ -1214,12 +1214,12 @@ onBeforeUnmount(() => {
                 class="switch"
                 role="switch"
                 type="button"
+                aria-label="开机自启动"
                 :aria-checked="autostartEnabled"
                 :disabled="autostartBusy"
                 @click="toggleAutostart"
               >
                 <span class="track"></span>
-                <span>{{ autostartEnabled ? "已开启" : "已关闭" }}</span>
               </button>
             </div>
             <div class="settings-row">
