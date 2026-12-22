@@ -11,7 +11,15 @@ import {
   saveEntry,
   type TaskView,
 } from "./api/entries";
-import { createManualTask, deleteTask } from "./api/tasks";
+import { acceptTask, createManualTask, deleteTask } from "./api/tasks";
+import {
+  extractTasks,
+  getAiKeyStatus,
+  listAiModels,
+  setAiKey,
+  testAiConnection,
+  type Candidate,
+} from "./api/ai";
 import {
   addPlanItem,
   deletePlanItem,
@@ -106,6 +114,23 @@ const autostartError = ref("");
 const closeAction = ref<CloseAction>("tray");
 const closeActionBusy = ref(false);
 const closeActionError = ref("");
+const aiBaseUrl = ref("");
+const aiModel = ref("");
+const aiKeyInput = ref("");
+const aiConfigured = ref(false);
+const aiBusy = ref(false);
+const aiError = ref("");
+const aiKeyBusy = ref(false);
+const aiModels = ref<string[]>([]);
+const aiTesting = ref(false);
+const aiTestResult = ref("");
+const aiTestOk = ref<boolean | null>(null);
+const aiFetchingModels = ref(false);
+let aiConfigTimer: number | null = null;
+let aiKeyTimer: number | null = null;
+const candidates = ref<Candidate[]>([]);
+const extracting = ref(false);
+const extractError = ref("");
 const dateBusy = ref(false);
 const clockHour = ref(new Date().getHours());
 
@@ -141,6 +166,21 @@ const canNavigate = computed(
 );
 const showLateHint = computed(
   () => clockHour.value < 4 && isToday.value && !!dateKey.value,
+);
+const aiReady = computed(
+  () =>
+    aiConfigured.value &&
+    !!aiBaseUrl.value.trim() &&
+    !!aiModel.value.trim(),
+);
+const inCandidateMode = computed(() => candidates.value.length > 0);
+const canExtract = computed(
+  () =>
+    canEditDay.value &&
+    aiReady.value &&
+    !!bodyText.value.trim() &&
+    !inCandidateMode.value &&
+    !extracting.value,
 );
 
 function formatDate(key: string): {
@@ -229,6 +269,203 @@ async function loadThemeSettings() {
   }
 }
 
+function clearAiTest() {
+  aiTestResult.value = "";
+  aiTestOk.value = null;
+}
+
+async function loadAiSettings() {
+  try {
+    const settings = await getSettings();
+    aiBaseUrl.value = settings.aiBaseUrl ?? "";
+    aiModel.value = settings.aiModel ?? "";
+    aiConfigured.value = (await getAiKeyStatus()).configured;
+    aiModels.value = [];
+    clearAiTest();
+    aiError.value = "";
+  } catch (error) {
+    aiError.value = errorMessage(error);
+  }
+}
+
+function scheduleAiConfigSave() {
+  if (aiConfigTimer !== null) window.clearTimeout(aiConfigTimer);
+  aiConfigTimer = window.setTimeout(() => {
+    aiConfigTimer = null;
+    void saveAiConfig();
+  }, 600);
+}
+
+async function saveAiConfig() {
+  if (aiConfigTimer !== null) {
+    window.clearTimeout(aiConfigTimer);
+    aiConfigTimer = null;
+  }
+  if (aiBusy.value) {
+    scheduleAiConfigSave();
+    return;
+  }
+  aiBusy.value = true;
+  aiError.value = "";
+  try {
+    await setSettings({
+      theme: themePreference.value,
+      aiBaseUrl: aiBaseUrl.value,
+      aiModel: aiModel.value,
+    });
+    clearAiTest();
+  } catch (error) {
+    aiError.value = errorMessage(error);
+  } finally {
+    aiBusy.value = false;
+  }
+}
+
+function scheduleAiKeySave() {
+  if (aiKeyTimer !== null) window.clearTimeout(aiKeyTimer);
+  aiKeyTimer = window.setTimeout(() => {
+    aiKeyTimer = null;
+    void saveAiKey();
+  }, 800);
+}
+
+async function saveAiKey() {
+  if (aiKeyTimer !== null) {
+    window.clearTimeout(aiKeyTimer);
+    aiKeyTimer = null;
+  }
+  const value = aiKeyInput.value.trim();
+  if (!value) return;
+  if (aiKeyBusy.value) {
+    scheduleAiKeySave();
+    return;
+  }
+  aiKeyBusy.value = true;
+  aiError.value = "";
+  try {
+    await setAiKey(value);
+    aiConfigured.value = true;
+    clearAiTest();
+  } catch (error) {
+    aiError.value = errorMessage(error);
+  } finally {
+    aiKeyBusy.value = false;
+  }
+}
+
+async function flushAiEdits() {
+  await saveAiConfig();
+  await saveAiKey();
+}
+
+async function runAiTest() {
+  if (aiTesting.value) return;
+  await flushAiEdits();
+  aiTesting.value = true;
+  clearAiTest();
+  aiError.value = "";
+  try {
+    await testAiConnection();
+    aiTestOk.value = true;
+    aiTestResult.value = "连接正常";
+  } catch (error) {
+    aiTestOk.value = false;
+    aiTestResult.value = errorMessage(error);
+  } finally {
+    aiTesting.value = false;
+  }
+}
+
+async function fetchAiModels() {
+  if (aiFetchingModels.value) return;
+  await flushAiEdits();
+  aiFetchingModels.value = true;
+  aiError.value = "";
+  try {
+    const models = await listAiModels();
+    aiModels.value = models;
+    if (models.length === 0) aiError.value = "未获取到模型列表";
+  } catch (error) {
+    aiError.value = errorMessage(error);
+  } finally {
+    aiFetchingModels.value = false;
+  }
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+// 候选期正文只读：用 <mark> 高亮候选片段，不改变 innerText，保存仍读 bodyText。
+function renderCandidates() {
+  const el = bodyEl.value;
+  if (!el) return;
+  if (candidates.value.length === 0) {
+    el.innerText = bodyText.value;
+    return;
+  }
+  const sorted = [...candidates.value].sort((a, b) => a.start - b.start);
+  let html = "";
+  let cursor = 0;
+  for (const item of sorted) {
+    if (item.start < cursor) continue;
+    html += escapeHtml(bodyText.value.slice(cursor, item.start));
+    html += `<mark>${escapeHtml(bodyText.value.slice(item.start, item.end))}</mark>`;
+    cursor = item.end;
+  }
+  html += escapeHtml(bodyText.value.slice(cursor));
+  el.innerHTML = html;
+}
+
+async function runExtract() {
+  if (!canExtract.value) return;
+  extracting.value = true;
+  extractError.value = "";
+  try {
+    const found = await extractTasks(dateKey.value);
+    if (found.length === 0) {
+      extractError.value = "未能提取";
+    } else {
+      candidates.value = found;
+      renderCandidates();
+    }
+  } catch (error) {
+    extractError.value =
+      (error as { code?: string }).code === "AI_UNAVAILABLE"
+        ? "暂时无法自动提取，可手动填写"
+        : errorMessage(error);
+  } finally {
+    extracting.value = false;
+  }
+}
+
+async function acceptCandidate(item: Candidate) {
+  if (!entryId.value) return;
+  try {
+    await acceptTask(entryId.value, item.start, item.end);
+    const entry = await getEntry(dateKey.value);
+    tasks.value = entry?.tasks ?? [];
+    candidates.value = candidates.value.filter((x) => x !== item);
+    renderCandidates();
+  } catch (error) {
+    extractError.value = errorMessage(error);
+  }
+}
+
+function ignoreCandidate(item: Candidate) {
+  candidates.value = candidates.value.filter((x) => x !== item);
+  renderCandidates();
+}
+
+function cancelExtract() {
+  candidates.value = [];
+  extractError.value = "";
+  renderCandidates();
+}
+
 // 切回原日时，若读取期间有写入完成，旧快照可能漏掉刚加的计划。
 async function readPlan(date: string) {
   let revision: number;
@@ -242,6 +479,8 @@ async function readPlan(date: string) {
 
 async function loadDate(date: string) {
   loadError.value = "";
+  candidates.value = [];
+  extractError.value = "";
   try {
     const entry = await getEntry(date);
     const items = await readPlan(date);
@@ -463,7 +702,7 @@ async function openPage(target: "week" | "settings") {
 }
 
 function focusEntry() {
-  if (loadState.value !== "ready" || dateBusy.value) return;
+  if (loadState.value !== "ready" || dateBusy.value || inCandidateMode.value) return;
   const el = bodyEl.value;
   if (!el) return;
   el.focus();
@@ -804,6 +1043,7 @@ onMounted(() => {
   darkQuery.addEventListener("change", handleSystemThemeChange);
   window.addEventListener("beforeunload", beforeUnload);
   void loadThemeSettings();
+  void loadAiSettings();
   void setupStickySync();
   void loadAutostart();
   void loadCloseAction();
@@ -823,6 +1063,8 @@ onBeforeUnmount(() => {
   unlistenTrayExit?.();
   if (saveTimer !== null) window.clearTimeout(saveTimer);
   if (clockTimer !== null) window.clearInterval(clockTimer);
+  if (aiConfigTimer !== null) window.clearTimeout(aiConfigTimer);
+  if (aiKeyTimer !== null) window.clearTimeout(aiKeyTimer);
 });
 </script>
 
@@ -831,6 +1073,13 @@ onBeforeUnmount(() => {
     <div class="shell" :class="{ collapsed }">
       <aside class="sidebar">
         <div class="side-head">
+          <div class="side-brand" aria-label="TideLog">
+            <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="2" y="2" width="20" height="20" rx="6" fill="currentColor" />
+              <path d="M6 14.5c2-2 4-2 6 0s4 2 6 0M6 10c2-2 4-2 6 0s4 2 6 0" />
+            </svg>
+            <span class="brand-name">TideLog</span>
+          </div>
           <button
             class="icon-button"
             type="button"
@@ -996,7 +1245,7 @@ onBeforeUnmount(() => {
               <div
                 ref="bodyEl"
                 class="body"
-                :contenteditable="loadState === 'ready' && !dateBusy"
+                :contenteditable="loadState === 'ready' && !dateBusy && !inCandidateMode"
                 spellcheck="false"
                 role="textbox"
                 aria-multiline="true"
@@ -1009,6 +1258,21 @@ onBeforeUnmount(() => {
               保存失败：{{ saveError }}。继续编辑会再次尝试保存。
             </p>
             <div class="entry-divider" role="separator"></div>
+            <div v-if="inCandidateMode" class="candidate-panel">
+              <div class="candidate-head">
+                <span class="label">提取候选</span>
+                <button type="button" class="link-button" @click="cancelExtract">取消提取</button>
+              </div>
+              <div
+                v-for="item in candidates"
+                :key="`${item.start}-${item.end}`"
+                class="candidate-item"
+              >
+                <span class="candidate-text">{{ item.text }}</span>
+                <button type="button" class="candidate-accept" @click="acceptCandidate(item)">收下</button>
+                <button type="button" class="candidate-ignore" @click="ignoreCandidate(item)">忽略</button>
+              </div>
+            </div>
             <div class="task-list" role="list">
               <div
                 v-for="task in tasks"
@@ -1057,9 +1321,21 @@ onBeforeUnmount(() => {
                 :disabled="!canEditDay"
                 @keydown="onTaskKeydown"
               />
+              <button
+                class="extract-btn"
+                type="button"
+                :disabled="!canExtract"
+                :title="aiReady ? '从正文提取做过的的事' : '配置 AI 后可用'"
+                @click="runExtract"
+              >
+                {{ extracting ? "提取中…" : "提取任务" }}
+              </button>
             </div>
             <p v-if="taskError" class="task-error" role="status">
               {{ taskError }}
+            </p>
+            <p v-if="extractError" class="task-error" role="status">
+              {{ extractError }}
             </p>
           </section>
 
@@ -1172,6 +1448,106 @@ onBeforeUnmount(() => {
             </div>
             <p v-if="themeError" class="settings-error" role="status">
               主题保存失败：{{ themeError }}
+            </p>
+          </section>
+
+          <section class="card settings-card ai-settings">
+            <div class="card-head ai-head">
+              <span class="label">AI</span>
+              <button
+                type="button"
+                class="ai-test-btn"
+                :disabled="aiTesting"
+                @click="runAiTest"
+              >
+                {{ aiTesting ? "测试中…" : "测试" }}
+              </button>
+            </div>
+            <div class="settings-row">
+              <div class="settings-copy">
+                <span class="settings-name">服务地址</span>
+                <span class="settings-hint">
+                  OpenAI 兼容接口地址，如 https://api.deepseek.com/v1。
+                </span>
+              </div>
+              <input
+                v-model="aiBaseUrl"
+                class="settings-input"
+                type="url"
+                placeholder="https://…"
+                aria-label="AI 服务地址"
+                :disabled="aiBusy"
+                @input="scheduleAiConfigSave"
+                @change="saveAiConfig"
+                @keydown.enter.prevent="saveAiConfig"
+              />
+            </div>
+            <div class="settings-row">
+              <div class="settings-copy">
+                <span class="settings-name">模型</span>
+                <span class="settings-hint">如 deepseek-chat。</span>
+              </div>
+              <div class="model-controls">
+                <input
+                  v-model="aiModel"
+                  class="settings-input"
+                  type="text"
+                  list="ai-model-options"
+                  placeholder="模型名"
+                  aria-label="AI 模型"
+                  :disabled="aiBusy"
+                  @input="scheduleAiConfigSave"
+                  @change="saveAiConfig"
+                  @keydown.enter.prevent="saveAiConfig"
+                />
+                <datalist id="ai-model-options">
+                  <option v-for="item in aiModels" :key="item" :value="item" />
+                </datalist>
+                <button
+                  type="button"
+                  class="model-fetch-btn"
+                  aria-label="获取模型列表"
+                  title="获取模型列表"
+                  :disabled="aiFetchingModels"
+                  @click="fetchAiModels"
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M12 4v10" />
+                    <path d="M8 10l4 4 4-4" />
+                    <path d="M5 19h14" />
+                  </svg>
+                </button>
+              </div>
+            </div>
+            <div class="settings-row">
+              <div class="settings-copy">
+                <span class="settings-name">API 密钥</span>
+                <span class="settings-hint">
+                  本机加密保存（Windows 用户级），不回显、不落库。
+                  <span v-if="aiKeyBusy" class="ai-key-busy">保存中…</span>
+                </span>
+              </div>
+              <input
+                v-model="aiKeyInput"
+                class="settings-input"
+                type="password"
+                placeholder="粘贴密钥，填入即保存"
+                aria-label="AI 密钥"
+                :disabled="aiKeyBusy"
+                @input="scheduleAiKeySave"
+                @change="saveAiKey"
+                @keydown.enter.prevent="saveAiKey"
+              />
+            </div>
+            <p
+              v-if="aiTestResult"
+              :class="aiTestOk ? 'ai-test-ok' : 'settings-error'"
+              role="status"
+            >
+              {{ aiTestResult }}
+            </p>
+            <p v-if="aiError" class="settings-error" role="status">
+              {{ aiError }}
             </p>
           </section>
 
@@ -1326,6 +1702,143 @@ onBeforeUnmount(() => {
 .switch[aria-checked="true"] { color: var(--ink); }
 .switch:disabled { opacity: 0.5; cursor: not-allowed; }
 
+.settings-input {
+  width: 260px;
+  max-width: 46vw;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--text-small);
+}
+.settings-input:disabled { opacity: 0.5; }
+.ai-head { display: flex; align-items: center; justify-content: space-between; }
+.ai-test-btn {
+  flex: none;
+  padding: 4px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-btn);
+  background: var(--card);
+  color: var(--ink);
+  font-size: var(--text-small);
+  cursor: pointer;
+}
+.ai-test-btn:hover:not(:disabled) {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--accent-softer);
+}
+.ai-test-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.link-button {
+  flex: none;
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--accent);
+  font-size: var(--text-small);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.link-button:disabled { opacity: 0.45; cursor: not-allowed; }
+.model-controls { display: flex; align-items: center; gap: 8px; }
+.model-controls .settings-input { width: 224px; }
+.model-fetch-btn {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--card);
+  color: var(--muted);
+  cursor: pointer;
+}
+.model-fetch-btn svg {
+  width: 16px;
+  height: 16px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.model-fetch-btn:hover:not(:disabled) {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--accent-softer);
+}
+.model-fetch-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.ai-test-ok {
+  display: inline-flex;
+  align-self: flex-start;
+  align-items: center;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: var(--ok-soft);
+  color: var(--ok);
+  font-size: var(--text-small);
+  font-weight: 500;
+}
+.ai-key-busy { margin-left: 6px; color: var(--muted); }
+.extract-btn {
+  flex: none;
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-btn);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: var(--text-small);
+  cursor: pointer;
+}
+.extract-btn:hover:not(:disabled) {
+  background: var(--accent-softer);
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.extract-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.candidate-panel { padding: 4px 0 10px; display: flex; flex-direction: column; gap: 6px; }
+.candidate-head { display: flex; align-items: center; justify-content: space-between; }
+.candidate-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: var(--r-sm);
+  background: var(--accent-softer);
+}
+.candidate-text { flex: 1; min-width: 0; font-size: var(--text-small); overflow-wrap: anywhere; }
+.candidate-accept {
+  flex: none;
+  padding: 3px 10px;
+  border: 0;
+  border-radius: var(--r-btn);
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.candidate-ignore {
+  flex: none;
+  padding: 3px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-btn);
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  cursor: pointer;
+}
+.body mark {
+  background: var(--accent-soft);
+  color: var(--ink);
+  border-radius: 3px;
+  padding: 0 1px;
+}
+
 .shell {
   flex: 1;
   min-height: 0;
@@ -1397,10 +1910,37 @@ onBeforeUnmount(() => {
 
 .side-head {
   display: flex;
-  justify-content: flex-end;
+  align-items: center;
+  justify-content: space-between;
+  padding-left: 8px;
   margin-bottom: 6px;
 }
-.shell.collapsed .side-head { justify-content: center; }
+.side-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--accent);
+}
+.brand-mark { width: 22px; height: 22px; flex: none; }
+.brand-mark path {
+  fill: none;
+  stroke: var(--accent-ink);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+}
+.brand-name {
+  font-family: var(--font-display);
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--ink);
+}
+.shell.collapsed .side-head {
+  justify-content: center;
+  padding-left: 0;
+}
+.shell.collapsed .side-brand { display: none; }
 .shell.collapsed .sidebar { padding-left: 10px; padding-right: 10px; }
 .shell.collapsed .nav-label { display: none; }
 .shell.collapsed .nav-text { display: none; }

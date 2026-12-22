@@ -2,8 +2,8 @@
 
 | 项 | 值 |
 |---|---|
-| 状态 | 草稿（待确认） |
-| 版本 | 0.1 |
+| 状态 | 已确认（2026-12-21，密钥 A2 + AI 卡自动保存 / 测试 / 模型列表） |
+| 版本 | 0.3 |
 | 日期 | 2026-12-21 |
 | 关联 | `PRD.html` v0.18（FR-09）、`SPEC-001` v0.22 §1.2 / §4.5 / §6 |
 | 平台 | Windows 桌面端（Tauri 2 + Rust） |
@@ -14,16 +14,16 @@
 
 | # | 决定 |
 |---|---|
-| D1 | 密钥只存 **Windows 凭据管理器**（`keyring` crate，底层 DPAPI 加密）。不读环境变量、不落明文、不进数据库 / 配置文件 / 日志 / 回显。 |
-| D2 | 密钥单独两条命令：`set_ai_key` / `get_ai_key_status`；后者只回 `{ configured }`，永不回密钥本身。 |
+| D1 | 密钥存本机应用数据目录的**加密文件**（A2，Qoder / Chromium OSCrypt 同款）：随机 32 字节 master key 用 **Windows DPAPI**（`CryptProtectData`，用户作用域 + 应用 entropy）包裹写 `ai_key.key`；API key 用 **AES-256-GCM**（随机 12 字节 nonce，文件头 `TLK1`）加密写 `ai_key.dat`。**不写 Windows 凭据管理器**、不读环境变量、不落明文、不进数据库 / 日志 / 回显。边界：同一 Windows 用户下的进程可解密（DPAPI 用户作用域的固有限制，与凭据管理器相同）。 |
+| D2 | 密钥单独两条命令：`set_ai_key` / `get_ai_key_status`；后者只回 `{ configured }`，永不回密钥本身。`set_ai_key("")` 删除两份文件。 |
 | D3 | `Settings` 增加 `aiBaseUrl` / `aiModel`（字符串，空串 = 未配置）。密钥**不在** `Settings`、不在 `get_settings` 返回里。 |
-| D4 | 设置页新增「AI」卡：地址、模型、密钥输入与配置状态；保存分别走 `set_settings` / `set_ai_key`。 |
+| D4 | 设置页「AI」卡：地址、模型、密钥**填入即保存**（输入防抖 + 失焦/回车落库，无保存/清除按钮，无独立保存行）；卡头「测试」按钮发一次最小 chat 请求；模型输入右侧纯图标按钮（白底、无文字）拉取 `/models` 作为输入框下拉候选。 |
 | D5 | 客户端走 **OpenAI 兼容协议**：`POST {baseUrl}/chat/completions`，`response_format={"type":"json_object"}`，`temperature=0.2`，`max_tokens` 按任务设，超时 30 秒。 |
 | D6 | 只发必要字段：日期、正文、任务文本、线名与近期提及摘要。不发历史全量、设备信息、文件路径。 |
 | D7 | 失败分类：未配置 → `AI_UNAVAILABLE`；HTTP 非 2xx → `AI_UNAVAILABLE` 并记一条本地日志（不含正文）；JSON 解析失败重试一次，仍失败 → `AI_UNAVAILABLE`。网络失败不自动重试。 |
 | D8 | 系统提示固定六条硬规则（§4.2）+ **黑名单本地再过滤**：命中整条丢弃并记录一次，不静默放行、不自动重试。 |
 | D9 | AI 不可用不影响任何本地功能；降级矩阵沿用 SPEC-001 §6.5。 |
-| D10 | 新增依赖须先经用户批准：`keyring`、HTTP 客户端（候选见 §2.3）。未批准前不写进 `Cargo.toml`。 |
+| D10 | 依赖经用户 2026-12-21 批准：`aes-gcm`、`getrandom`、`windows-sys`（DPAPI）、HTTP 客户端（见 §2.3）；不使用 `keyring`。 |
 
 ## 2. 模块与存储
 
@@ -31,7 +31,7 @@
 
 ```
 src-tauri/src/
-├─ secrets.rs            keyring 读写封装（service/account 固定常量）
+├─ secrets.rs            密钥文件封装：DPAPI 包 master key + AES-256-GCM 密文
 ├─ ai/
 │  ├─ mod.rs
 │  ├─ client.rs          OpenAI 兼容请求、超时、失败分类、JSON 重试
@@ -42,7 +42,7 @@ src-tauri/src/
 └─ commands/ai.rs        set_ai_key / get_ai_key_status（本文）；提取/摘要命令见 SPEC-006
 ```
 
-- `secrets.rs`：service 固定 `"tidelog"`、account 固定 `"ai_key"`。`set_ai_key("")` 视为清除凭据。读取只在实际调用 AI 时发生，不缓存到磁盘。
+- `secrets.rs`：应用数据目录（与数据库同目录，`TIDELOG_DATA_DIR` 可覆盖）下维护 `ai_key.key` / `ai_key.dat`；`set_ai_key("")` 删除两份文件（一侧缺失即视为未配置）。每次保存生成新 master key 与随机 nonce。读取只在实际调用 AI 或查状态时发生，不缓存到磁盘。
 - `domain/blacklist.rs` 保持纯函数，可脱离应用单测（沿用 `domain/` 约定）。
 
 ### 2.2 配置存储
@@ -51,14 +51,14 @@ src-tauri/src/
 - `set_settings` 校验：`aiBaseUrl` 去空白后必须为 `http://` 或 `https://` URL，去掉尾部 `/`；`aiModel` 去空白后 1..=80 字符；两者允许空串（未配置）。非法 → `VALIDATION_FAILED`。
 - `theme` 等既有字段与校验不变。
 
-### 2.3 依赖候选（待批准）
+### 2.3 依赖（2026-12-21 已批准）
 
-| 依赖 | 用途 | 候选与理由 |
+| 依赖 | 用途 | 选型与理由 |
 |---|---|---|
-| `keyring` | Windows 凭据管理器读写 | `keyring = "3"`，Windows 后端即 DPAPI，符合 D1 |
-| HTTP 客户端 | 调 `/chat/completions` | 首选 `reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }`（async、避免 Windows 上 OpenSSL）；备选 `ureq`（blocking、更小，但需 `spawn_blocking`） |
-
-批准前本文其余部分可先落 `secrets.rs` 骨架与 `domain/blacklist.rs`（不依赖新 crate 的部分）。
+| `windows-sys` | DPAPI：`CryptProtectData` / `CryptUnprotectData`、`LocalFree` | `0.52`，features `Win32_Foundation` / `Win32_Security_Cryptography` / `Win32_System_Memory` |
+| `aes-gcm` | AES-256-GCM 加密 API key | `0.10`（RustCrypto 标准 AEAD） |
+| `getrandom` | master key / nonce 随机数 | `0.2` |
+| `reqwest` | 调 `/chat/completions` | `0.12`，`default-features=false`，`features=["json","rustls-tls"]`（async、避免 Windows 上 OpenSSL） |
 
 ## 3. 命令契约
 
@@ -66,8 +66,10 @@ src-tauri/src/
 
 | 命令 | 入参 | 出参 | 说明 |
 |---|---|---|---|
-| `set_ai_key` | `key: string` | `void` | 写入凭据管理器；空串清除；写后不回显、不落库、不进日志 |
+| `set_ai_key` | `key: string` | `void` | 写加密文件；空串删除两份文件（界面不再提供清除按钮）；写后不回显、不落库、不进日志 |
 | `get_ai_key_status` | — | `{ configured: boolean }` | 只回是否已配置 |
+| `test_ai_connection` | — | `void` | 测试按钮：用已配置地址/模型/密钥发一次最小 `chat/completions`（`ping`、`max_tokens=1`）；失败 `AI_UNAVAILABLE` |
+| `list_ai_models` | — | `string[]` | 取模型列表按钮：`GET {baseUrl}/models`，解析 `data[].id` 去重升序；失败 `AI_UNAVAILABLE` |
 | `get_settings` | — | `Settings` | 增加 `aiBaseUrl` / `aiModel`；不含密钥 |
 | `set_settings` | `Settings` | `Settings` | 校验见 §2.2 |
 
@@ -85,10 +87,12 @@ Settings = {
 
 ### 4.1 请求
 
-- `POST {aiBaseUrl}/chat/completions`，header `Authorization: Bearer <key>`（调用时从凭据管理器读）。
+- `POST {aiBaseUrl}/chat/completions`，header `Authorization: Bearer <key>`（调用时从加密文件读）。
 - body：`model`、`messages`（system + user）、`response_format={"type":"json_object"}`、`temperature=0.2`、`max_tokens`（提取 512 / 摘要 1024，可在 prompt.rs 常量调整）。
 - 超时 30s；超时归 `AI_UNAVAILABLE`。
 - 返回只取 `choices[0].message.content` 解析 JSON；解析失败重试一次（同请求），仍失败 `AI_UNAVAILABLE`。
+- `GET {aiBaseUrl}/models`（仅点取模型按钮时）：解析 `data[].id` 去重升序；HTTP 非 2xx / 解析失败归 `AI_UNAVAILABLE`。
+- 测试按钮（仅点测试时）：`POST {aiBaseUrl}/chat/completions` 带固定 `ping`、`max_tokens=1`、`temperature=0`；不发送任何用户记录。
 
 ### 4.2 系统提示硬规则（顺序与措辞固定）
 
@@ -108,8 +112,9 @@ Settings = {
 ## 5. 设置页 UI
 
 - 在「外观」卡之后新增「AI」卡，沿用现有 `settings-card` / `settings-row` / `settings-copy` 结构与 token、字号、2px 焦点环；不新增组件库。
-- 行 1「服务地址」：`input type=url`，绑定 `aiBaseUrl`；行 2「模型」：`input`，绑定 `aiModel`；两行共用一个「保存」按钮走 `set_settings`，失败就地 `settings-error`。
-- 行 3「API 密钥」：`input type=password` + 状态徽标「已配置 / 未配置」+「保存密钥」按钮走 `set_ai_key`；保存成功后清空输入框、徽标变「已配置」；提供「清除」按钮（`set_ai_key("")`）。密钥永不回显原值。
+- 卡头左侧「AI」，右侧「测试」按钮：点击先刷入待保存内容再调 `test_ai_connection`；成功显示绿色胶囊「连接正常」，失败显示错误原因。
+- 行 1「服务地址」：`input type=url`；行 2「模型」：`input` 带 `list` 下拉候选（`datalist`），右侧 28×28 白底纯图标按钮（下载箭头图标）调用 `list_ai_models`，成功后填充下拉候选；行 3「API 密钥」：`input type=password`，不显示常驻状态标签（仅保存中提示「保存中…」）。
+- 三个输入均**填入即保存**：输入防抖（地址/模型 600ms、密钥 800ms）与失焦/回车落库；不设「保存密钥」「清除」「保存地址与模型」按钮。密钥永不回显原值。
 - 未配置时不报错、不阻断；提取/摘要按钮的降级由 SPEC-006 负责。
 - 明暗主题只换配色，布局不变；1000×600 无横向溢出。
 
@@ -118,19 +123,20 @@ Settings = {
 **Rust（`check:rs`）**
 - `domain/blacklist.rs`：14 词逐一命中、正常句不误杀、逐条过滤只丢命中条。
 - `set_settings`：非法 URL / 空模型 / 超长模型拒绝；空串允许；尾斜杠归一。
-- `secrets.rs`：set/get/status/清除 往返（真实凭据管理器，见下人工步骤；单测可用内存替身测封装逻辑）。
+- `secrets.rs`：DPAPI + AES-256-GCM 往返、两份文件均不含明文、覆盖后密文轮换、缺失视为未配置、密文损坏返回 `IO_ERROR`。
 - `ai/client.rs`：JSON 解析失败重试一次、非 2xx 归 `AI_UNAVAILABLE`、超时归类（用本地 mock transport 或注入 trait，不真联网）。
 
 **人工 / CDP（测试库或真实库的设置页）**
-1. 填地址 + 模型保存，重启后仍在；`get_settings` 返回不含密钥字段。
-2. 填密钥 → 徽标「已配置」；重启仍「已配置」；输入框不回显原值；清除后「未配置」。
-3. 错地址 / 断网时触发一次 AI 调用（SPEC-006 入口）返回 `AI_UNAVAILABLE`，本地记录/周页照常。
+1. 填地址 + 模型（不点按钮）失焦或停顿后自动保存，重启后仍在；`get_settings` 返回不含密钥字段。
+2. 填入密钥即自动保存 → 徽标「已配置」；重启仍「已配置」；输入框不回显原值；数据目录生成 `ai_key.key` / `ai_key.dat` 且搜索不到密钥明文。
+3. 点「测试」显示「连接正常」或错误原因；点模型列表图标拉取成功后模型输入框出现下拉候选。
+4. 错地址 / 断网时触发一次 AI 调用（SPEC-006 入口）返回 `AI_UNAVAILABLE`，本地记录/周页照常。
 
 **门禁**：`npm run check:rs`、`npm run check:web` 全绿。
 
 ## 7. 实施顺序
 
-1. 用户批准 `keyring` + HTTP 客户端依赖。
+1. 依赖已批准（`windows-sys` / `aes-gcm` / `getrandom` / `reqwest`）。
 2. `secrets.rs` + `db/settings.rs` 扩展 + `commands/ai.rs` 密钥两条 + 设置页「AI」卡。
 3. `ai/client.rs` + `ai/prompt.rs` + `domain/blacklist.rs`。
 4. 降级与测试；回写 SPEC-001 §4.5 / §6 与 PROGRESS。
@@ -139,5 +145,6 @@ Settings = {
 
 - 不做任务提取 / 周摘要的功能与 UI（SPEC-006）。
 - 不做 `propose_links` / 线提议、月/年摘要。
-- 不自动 / 后台调用 AI；不做「测试连接」类独立探测请求（正文只在提取/摘要时送出）。
+- 不自动 / 后台调用 AI；测试按钮只在点击时发固定 `ping`，不发送任何用户记录；取模型列表只在点击时请求 `/models`。
 - 不改本地记录、周页本地块、密钥云同步或环境变量读取。
+- 不使用 Windows 凭据管理器；不做主密码加密库 / 解锁流程（备选方案 B 未采用）。

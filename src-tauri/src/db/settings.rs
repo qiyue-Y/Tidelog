@@ -3,11 +3,40 @@ use serde::{Deserialize, Serialize};
 use super::{AppError, Db, meta_delete, meta_get_optional, meta_set};
 use crate::domain::sticky_layout::{DEFAULT_LEFT_OFFSET, DEFAULT_TOP_OFFSET, Edge};
 
-/// 2b 只落地主题；其余设置字段随设置页轮次扩展。
-#[derive(Debug, Deserialize, Serialize)]
+fn normalize_base_url(raw: &str) -> Result<String, AppError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(String::new());
+    }
+    if !(trimmed.starts_with("http://") || trimmed.starts_with("https://"))
+        || trimmed.contains(char::is_whitespace)
+    {
+        return Err(AppError::validation("AI 地址必须是 http 或 https URL"));
+    }
+    Ok(trimmed.trim_end_matches('/').to_string())
+}
+
+fn normalize_model(raw: &str) -> Result<String, AppError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(String::new());
+    }
+    if trimmed.chars().count() > 80 {
+        return Err(AppError::validation("模型名不能超过 80 字符"));
+    }
+    Ok(trimmed.to_string())
+}
+
+/// 主题 + AI 地址/模型；密钥不在其中（走本机加密文件，见 secrets.rs）。
+/// AI 字段为 None 表示「本次不改动」，避免只保存主题时清掉已有 AI 配置。
+#[derive(Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
     pub theme: Option<String>,
+    #[serde(default)]
+    pub ai_base_url: Option<String>,
+    #[serde(default)]
+    pub ai_model: Option<String>,
 }
 
 impl Db {
@@ -15,6 +44,8 @@ impl Db {
         let conn = self.lock()?;
         Ok(Settings {
             theme: meta_get_optional(&conn, "theme")?,
+            ai_base_url: Some(meta_get_optional(&conn, "aiBaseUrl")?.unwrap_or_default()),
+            ai_model: Some(meta_get_optional(&conn, "aiModel")?.unwrap_or_default()),
         })
     }
 
@@ -27,12 +58,41 @@ impl Db {
             return Err(AppError::validation("主题只能是 system、light 或 dark"));
         }
 
+        let base = settings
+            .ai_base_url
+            .as_deref()
+            .map(normalize_base_url)
+            .transpose()?;
+        let model = settings
+            .ai_model
+            .as_deref()
+            .map(normalize_model)
+            .transpose()?;
+
         let conn = self.lock()?;
         match &settings.theme {
             Some(theme) => meta_set(&conn, "theme", theme)?,
             None => meta_delete(&conn, "theme")?,
         }
-        Ok(settings)
+        if let Some(base) = &base {
+            meta_set(&conn, "aiBaseUrl", base)?;
+        }
+        if let Some(model) = &model {
+            meta_set(&conn, "aiModel", model)?;
+        }
+        Ok(Settings {
+            theme: settings.theme,
+            ai_base_url: base,
+            ai_model: model,
+        })
+    }
+
+    pub fn ai_config(&self) -> Result<(String, String), AppError> {
+        let conn = self.lock()?;
+        Ok((
+            meta_get_optional(&conn, "aiBaseUrl")?.unwrap_or_default(),
+            meta_get_optional(&conn, "aiModel")?.unwrap_or_default(),
+        ))
     }
 
     pub fn sticky_note_enabled(&self) -> Result<bool, AppError> {
@@ -111,21 +171,30 @@ mod tests {
     #[test]
     fn settings_start_empty_and_round_trip() {
         let db = Db::open_in_memory().unwrap();
-        assert_eq!(db.get_settings().unwrap().theme, None);
+        let initial = db.get_settings().unwrap();
+        assert_eq!(initial.theme, None);
+        assert_eq!(initial.ai_base_url.as_deref(), Some(""));
+        assert_eq!(initial.ai_model.as_deref(), Some(""));
 
         db.set_settings(Settings {
             theme: Some("dark".to_string()),
+            ..Default::default()
         })
         .unwrap();
         assert_eq!(db.get_settings().unwrap().theme.as_deref(), Some("dark"));
 
         db.set_settings(Settings {
             theme: Some("system".to_string()),
+            ..Default::default()
         })
         .unwrap();
         assert_eq!(db.get_settings().unwrap().theme.as_deref(), Some("system"));
 
-        db.set_settings(Settings { theme: None }).unwrap();
+        db.set_settings(Settings {
+            theme: None,
+            ..Default::default()
+        })
+        .unwrap();
         assert_eq!(db.get_settings().unwrap().theme, None);
     }
 
@@ -135,9 +204,75 @@ mod tests {
         let error = db
             .set_settings(Settings {
                 theme: Some("sepia".to_string()),
+                ..Default::default()
             })
             .unwrap_err();
         assert_eq!(error.code, "VALIDATION_FAILED");
+    }
+
+    #[test]
+    fn ai_config_round_trip_and_validation() {
+        let db = Db::open_in_memory().unwrap();
+        assert_eq!(db.ai_config().unwrap(), (String::new(), String::new()));
+
+        let saved = db
+            .set_settings(Settings {
+                ai_base_url: Some(" https://api.example.com/v1/ ".to_string()),
+                ai_model: Some(" deepseek-chat ".to_string()),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(
+            saved.ai_base_url.as_deref(),
+            Some("https://api.example.com/v1")
+        );
+        assert_eq!(saved.ai_model.as_deref(), Some("deepseek-chat"));
+        assert_eq!(
+            db.ai_config().unwrap(),
+            (
+                "https://api.example.com/v1".to_string(),
+                "deepseek-chat".to_string()
+            )
+        );
+
+        for bad in ["ftp://x", "not a url", "http://a b"] {
+            let error = db
+                .set_settings(Settings {
+                    ai_base_url: Some(bad.to_string()),
+                    ..Default::default()
+                })
+                .unwrap_err();
+            assert_eq!(error.code, "VALIDATION_FAILED", "{bad}");
+        }
+        let error = db
+            .set_settings(Settings {
+                ai_model: Some("x".repeat(81)),
+                ..Default::default()
+            })
+            .unwrap_err();
+        assert_eq!(error.code, "VALIDATION_FAILED");
+
+        // 只改主题不应清掉 AI 配置
+        db.set_settings(Settings {
+            theme: Some("light".to_string()),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(
+            db.ai_config().unwrap(),
+            (
+                "https://api.example.com/v1".to_string(),
+                "deepseek-chat".to_string()
+            )
+        );
+
+        db.set_settings(Settings {
+            ai_base_url: Some(String::new()),
+            ai_model: Some(String::new()),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(db.ai_config().unwrap(), (String::new(), String::new()));
     }
 
     #[test]

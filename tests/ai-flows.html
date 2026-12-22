@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>M4 AI 回归测试</title>
+<div id="app"></div>
+<script type="module">
+  // npm run dev 后在浏览器打开 /tests/ai-flows.html。只使用内存数据。
+  if (window.__TAURI_INTERNALS__) throw Error("仅供普通浏览器测试");
+  const monday = "2026-12-14", today = "2026-12-15";
+  const entries = {}, plans = {};
+  let aiBase = "", aiModel = "", aiKey = "";
+  const summaries = {}, summaryById = {};
+  let seq = 0;
+  const days = Array.from({ length: 7 }, (_, i) => ({
+    date: `2026-12-${14 + i}`,
+    state: i === 0 ? "recorded" : i === 1 ? "recorded" : i < 2 ? "rest" : "future",
+    entryId: i < 2 ? `e${i}` : null,
+    mood: i === 0 ? 4 : null,
+    body: i === 0 ? "改完综述，跑通脚本" : i === 1 ? "整理数据" : "",
+    tasks: [],
+  }));
+  entries[monday] = { id: "e0", date: monday, body: days[0].body, mood: 4, plan: "", tasks: [] };
+  entries[today] = { id: "e1", date: today, body: days[1].body, mood: null, plan: "", tasks: [] };
+
+  function brief(s) {
+    return { id: s.id, periodStart: s.periodStart, periodEnd: s.periodEnd, version: s.version, edited: s.edited, generatedAt: s.generatedAt };
+  }
+  function putSummary(s) { summaries[s.periodStart] = s; summaryById[s.id] = s; return s; }
+
+  window.__TAURI_INTERNALS__ = {
+    metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },
+    transformCallback: () => 1,
+    async invoke(command, args = {}) {
+      switch (command) {
+        case "get_settings": return { theme: "light", aiBaseUrl: aiBase, aiModel: aiModel };
+        case "set_settings":
+          if (args.settings.aiBaseUrl !== undefined) aiBase = args.settings.aiBaseUrl;
+          if (args.settings.aiModel !== undefined) aiModel = args.settings.aiModel;
+          return { theme: args.settings.theme ?? "light", aiBaseUrl: aiBase, aiModel: aiModel };
+        case "get_ai_key_status": return { configured: !!aiKey };
+        case "set_ai_key": aiKey = args.key; return undefined;
+        case "get_logical_date": return { date: today, weekStart: monday };
+        case "get_entry": return entries[args.date] ?? null;
+        case "save_entry": return entries[args.date] = { ...entries[args.date], ...args, id: args.date, tasks: entries[args.date]?.tasks ?? [] };
+        case "get_plan": return [...(plans[args.date] ?? [])];
+        case "add_plan_item": { const l = plans[args.date] ??= []; const it = { ...args, id: `p${l.length}`, done: false }; l.push(it); return it; }
+        case "get_close_action": return "tray";
+        case "get_sticky_note": return { enabled: false, edge: "right" };
+        case "list_threads": return [];
+        case "get_week": {
+          if (args.weekStart !== monday) return { weekStart: args.weekStart, weekEnd: "2026-12-13", days: [], restCount: 0, threads: [], repeatedWords: [], ai: { summary: null } };
+          return structuredClone({ weekStart: monday, weekEnd: "2026-12-20", days, restCount: 0, threads: [], repeatedWords: [], ai: { summary: summaries[monday] ?? null } });
+        }
+        case "extract_tasks": {
+          const body = entries[args.date]?.body ?? "";
+          const out = [];
+          for (const text of ["改完综述", "跑通脚本"]) {
+            const start = body.indexOf(text);
+            if (start >= 0) out.push({ start, end: start + text.length, text });
+          }
+          return out;
+        }
+        case "accept_task": {
+          const entry = Object.values(entries).find(e => e.id === args.entryId);
+          const text = entry.body.slice(args.start, args.end);
+          const task = { id: `t${++seq}`, text, date: entry.date, stale: false, source: "ai", threadId: null };
+          entry.tasks.push(task);
+          const day = days.find(d => d.date === entry.date);
+          if (day) day.tasks = entry.tasks;
+          return task;
+        }
+        case "generate_week": {
+          const cur = summaries[args.weekStart];
+          const version = cur ? (cur.edited ? cur.version + 1 : cur.version) : 1;
+          const s = {
+            id: cur && !cur.edited ? cur.id : `s${++seq}`,
+            kind: "week", periodStart: args.weekStart, periodEnd: "2026-12-20",
+            version, edited: false, generatedAt: `t${version}`,
+            body: { did: ["改完综述。"], threadNotes: [], basis: [] },
+          };
+          return putSummary(s);
+        }
+        case "update_summary": {
+          const s = summaryById[args.summaryId];
+          s.body = { did: args.body.split("\n").filter(Boolean), threadNotes: s.body.threadNotes, basis: [] };
+          s.edited = true;
+          return s;
+        }
+        case "save_manual_summary": {
+          const cur = summaries[args.weekStart];
+          const s = {
+            id: `s${++seq}`, kind: "week", periodStart: args.weekStart, periodEnd: "2026-12-20",
+            version: (cur?.version ?? 0) + 1, edited: true, generatedAt: null,
+            body: { did: args.body.split("\n").filter(Boolean), threadNotes: [], basis: [] },
+          };
+          return putSummary(s);
+        }
+        case "get_summary": return summaryById[args.summaryId];
+        case "test_ai_connection":
+          if (!aiBase || !aiModel || !aiKey) throw { code: "AI_UNAVAILABLE", message: "尚未配置" };
+          return undefined;
+        case "list_ai_models":
+          if (!aiBase || !aiKey) throw { code: "AI_UNAVAILABLE", message: "尚未配置" };
+          return ["deepseek-chat", "deepseek-reasoner"];
+        case "list_summaries":
+          return Object.values(summaryById).filter(s => s.kind === args.kind).sort((a, b) => b.version - a.version).map(brief);
+        default: return false;
+      }
+    },
+  };
+
+  const q = s => document.querySelector(s);
+  const all = s => [...document.querySelectorAll(s)];
+  const tick = () => new Promise(r => requestAnimationFrame(() => r()));
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const click = async s => { q(s).click(); await tick(); await tick(); };
+  function set(selector, text) {
+    const el = q(selector);
+    el.focus();
+    if (el.isContentEditable) el.innerText = text;
+    else el.value = text;
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+  function check(ok, message) { if (!ok) throw Error(message); }
+
+  async function run() {
+    await import("/src/main.ts");
+    await tick(); await sleep(150);
+
+    check(q('.side-brand .brand-name')?.textContent.includes('TideLog'), '侧栏缺少品牌名称');
+
+    // 设置页：填入即保存（无需按钮），测试按钮与模型列表
+    await click('[title=设置]');
+    check(q('.ai-settings'), '缺少 AI 设置卡');
+    check(!all('.ai-settings .settings-save').length && !/保存密钥|清除|保存地址与模型/.test(q('.ai-settings').textContent), '仍有保存/清除按钮');
+    set('.ai-settings input[type=url]', 'https://api.example.com/v1');
+    set('.ai-settings input[aria-label="AI 模型"]', 'deepseek-chat');
+    await tick(); await sleep(750);
+    set('.ai-settings input[type=password]', 'sk-test');
+    await tick(); await sleep(950);
+    check(!q('.ai-settings .key-status') && !q('.ai-settings').textContent.includes('已配置'), '仍显示已配置标签');
+    const fetchBtn = q('.ai-settings .model-fetch-btn');
+    check(fetchBtn && !fetchBtn.textContent.trim(), '模型列表按钮应为纯图标');
+    fetchBtn.click(); await tick(); await sleep(120);
+    check(all('#ai-model-options option').length === 2, '模型下拉未展示');
+    check(q('.ai-settings input[aria-label="AI 模型"]').getAttribute('list') === 'ai-model-options', '模型输入未关联下拉');
+    await click('.ai-test-btn');
+    await sleep(120);
+    check(q('.ai-test-ok')?.textContent.includes('连接正常'), '测试按钮未显示绿色胶囊连接正常');
+
+    // 今天页：提取候选 → 收下 / 忽略 / 恢复编辑
+    await click('[title=今天]');
+    await sleep(120);
+    set('.body', '改完综述，跑通脚本');
+    await sleep(900);
+    check(!q('.extract-btn').disabled, '配置后提取按钮仍禁用');
+    await click('.extract-btn');
+    await sleep(80);
+    check(all('.body mark').length === 2, '候选高亮数量错误');
+    check(all('.candidate-item').length === 2, '候选清单数量错误');
+    check(q('.body').getAttribute('contenteditable') === 'false', '候选期正文仍可编辑');
+    await click('.candidate-accept');
+    await sleep(80);
+    check(all('.task-item').some(el => el.textContent.includes('改完综述')), '收下未入任务列表');
+    check(all('.candidate-item').length === 1, '收下后候选未减少');
+    await click('.candidate-ignore');
+    await sleep(80);
+    check(!q('.candidate-panel'), '忽略后候选面板未消失');
+    check(q('.body').getAttribute('contenteditable') === 'true', '取消后未恢复编辑');
+    check(q('.body').innerText === '改完综述，跑通脚本', '候选态改坏了正文');
+
+    // 周页：生成 → 编辑 → 重生成并列 → 手动 → 切版本
+    await click('[title=本周]');
+    await sleep(120);
+    check(q('.week-summary .summary-empty'), '无摘要时未显示空态');
+    await click('.week-summary .summary-empty .primary');
+    await sleep(120);
+    check(q('.summary-did li').textContent.includes('改完综述'), '生成后未显示摘要');
+    await click('.week-summary .summary-actions .ghost');
+    set('.summary-editor textarea', '改完综述。\n跑通脚本。');
+    await tick();
+    await click('.summary-editor .primary');
+    await sleep(120);
+    check(q('.summary-tag')?.textContent.includes('已编辑'), '编辑后未标已编辑');
+    check(all('.summary-did li').length === 2, '编辑后条数错误');
+    await click('.week-summary .summary-body .summary-actions .primary');
+    await sleep(120);
+    check(all('.summary-meta select option').length === 2, '编辑后重生成未并列新版');
+    await click('.week-summary .summary-body .summary-actions .ghost:nth-child(3)');
+    set('.summary-editor textarea', '手动一句');
+    await tick();
+    await click('.summary-editor .primary');
+    await sleep(120);
+    check(all('.summary-meta select option').length === 3, '手动填写未新增版本');
+    const select = q('.summary-meta select');
+    select.value = all('.summary-meta select option')[2].value;
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    await tick(); await sleep(80);
+    check(q('.summary-did li').textContent.includes('改完综述。'), '切换旧版本内容错误');
+    check(q('.content').scrollWidth <= q('.content').clientWidth, '周页横向溢出');
+  }
+  run().then(() => document.title = "PASS", error => {
+    document.title = `FAIL: ${error.message}`;
+    console.error(error);
+  });
+</script>
+</html>

@@ -2,10 +2,10 @@
 
 | 项 | 值 |
 |---|---|
-| 状态 | 草稿（待确认） |
-| 版本 | 0.1 |
+| 状态 | 已确认（2026-12-21 实现完成） |
+| 版本 | 0.2 |
 | 日期 | 2026-12-21 |
-| 关联 | `PRD.html` v0.18（FR-02 / FR-04）、`SPEC-001` v0.22 §4.2 / §4.4 / §6、`SPEC-003` v0.3、`SPEC-005` v0.1 |
+| 关联 | `PRD.html` v0.18（FR-02 / FR-04）、`SPEC-001` v0.22 §4.2 / §4.4 / §6、`SPEC-003` v0.3、`SPEC-005` v0.2 |
 | 平台 | Windows 桌面端（Tauri 2 + Rust + Vue 3） |
 
 本文定义 M4 两个用户可见 AI 功能：**今天页任务提取**与**周页周摘要**，以及它们的降级与可溯源约束。密钥、配置、客户端、黑名单由 `SPEC-005` 提供；本文不重复定义。PRD 仍是唯一事实源。
@@ -58,6 +58,7 @@
 | `generate_week` | `weekStart: string` | `SummaryView` | 显式生成；版本语义见 §2；素材见 §6 |
 | `update_summary` | `summaryId, body: string` | `SummaryView` | 手动编辑已有版；`body` 为换行分隔的 `did` 文本；置 `edited=1` |
 | `save_manual_summary` | `weekStart, body: string` | `SummaryView` | 无 AI 手动填写；新建 `edited=1` 版 |
+| `get_summary` | `summaryId: string` | `SummaryView` | 读任一版本正文（版本切换用；实现时补充） |
 | `list_summaries` | `kind, limit` | `SummaryBrief[]` | 历史摘要列表，按 `period_start` 降序、`version` 降序 |
 | `get_week` | `weekStart` | `WeekView`（扩展） | 增加 `ai` 块，见 §3.2；本地块不变 |
 
@@ -119,8 +120,8 @@ ai: {
   - `did` 列表（≤5 条）；`threadNotes` 以「线名 · note」行显示；`basis` 不展示。
   - 徽标：版本 `v{n}`；`edited` 时加「已编辑」。
   - 操作：「重新生成」「编辑」「手动填写」；多版本时提供版本选择器（`list_summaries('week')` 过滤本周），并列切换、不覆盖。
-- 「编辑」→ textarea 预填 `did` 换行文本；「保存」走 `update_summary`；「取消」恢复只读。
-- 「手动填写」→ textarea 空或预填当前版；「保存」走 `save_manual_summary`（无当前版）或 `update_summary`（编辑当前版）。
+- 「编辑」→ textarea 预填当前版 `did` 换行文本；「保存」走 `update_summary`（改当前版）；「取消」恢复只读。
+- 「手动填写」→ textarea 预填当前版或空；「保存」走 `save_manual_summary`，总是新建 `edited=1` 版本。
 - 「生成摘要」/「重新生成」→ `generate_week`；按钮 loading「生成中…」；期间可回今天页；返回周页重读 `get_week` 显示结果；失败就地显示原因 + 重试，保留旧摘要。
 - AI 不可用：隐藏或置灰「生成摘要」/「重新生成」，提示「可手动填写」；「手动填写」始终可用。
 - 周中：沿用「本周尚未结束」徽标；摘要区注明「统计截至逻辑今天」。
@@ -131,7 +132,7 @@ ai: {
 
 - 输入（`summarize_week` 提示任务）：本周 `state != 'future'` 各日 `body` + 未 `stale` 任务文本、周主题 delta（SPEC-003）、本地词频。
 - 输出 `{"did":[...],"threadNotes":[{"id","note"}]}`；`did` ≤5、每条一句话。
-- 本地逐条找依据：`did[i]` 须能指回至少一个 `entryDates` 或 `taskIds`（在素材文本中可定位/匹配）；找不到 → 丢弃该条。`basis` 记录对应关系。
+- 本地逐条找依据：`did[i]` 须能指回至少一个 `entryDates` 或 `taskIds`；找不到 → 丢弃该条。`basis` 记录对应关系。实现为词元重叠判定：`did[i]` 与该日正文 / 未 `stale` 任务共享 ≥2 个内容词元（`jieba` 分词、≥2 字、去停用词）。
 - 黑名单过滤（SPEC-005 §4.3）后再落库。
 - 素材全空（只休息日）→ `did = ["本周没有记录。"]`，`basis = []`，不编造。
 
@@ -146,7 +147,7 @@ ai: {
 
 **前端（`check:web`）**
 - API mock 契约：`extract_tasks` / `generate_week` / `update_summary` / `save_manual_summary` / `list_summaries` 命令名与 camelCase。
-- 浏览器 `/tests/frontend-polish.html` 扩展：候选收下/忽略/取消/失败保留、空候选「未能提取」、未配置置灰；周摘要生成/编辑/重生成并列/手动/不可用降级/空周隐藏/周中徽标。
+- 浏览器 `/tests/frontend-polish.html` 与新增 `/tests/ai-flows.html`：配置密钥、提取候选收下/忽略/取消/恢复编辑、周摘要生成/编辑/重生成并列/手动/切版本/降级、空周隐藏。
 - 类型检查与构建通过。
 
 **CDP 真实窗口（测试库）**
@@ -160,8 +161,10 @@ ai: {
 
 1. 依赖 SPEC-005 完成（密钥/配置/客户端/黑名单）。
 2. `extract_tasks` 后端 + 今天页候选态 UI。
-3. `generate_week` / `update_summary` / `save_manual_summary` / `list_summaries` + `get_week.ai` + 周页摘要区。
-4. 降级与测试；回写 SPEC-001 §4.2 / §4.4（增 `save_manual_summary`、extract 状态）、SPEC-003（`WeekView.ai`）、PRD 与 PROGRESS。
+3. `generate_week` / `update_summary` / `save_manual_summary` / `get_summary` / `list_summaries` + `get_week.ai` + 周页摘要区。
+4. 降级与测试；回写 SPEC-001 §4.2 / §4.4（增 `save_manual_summary` / `get_summary`、extract 状态）、SPEC-003（`WeekView.ai`）、PRD 与 PROGRESS。
+
+**实现状态（2026-12-21）**：后端与前端已完成，`check:rs` 72、`check:web` 39 通过，浏览器回归 PASS。实现偏差：新增 `get_summary` 命令；`basis` 用词元重叠判定；`update_summary` 编辑后 `basis` 置空。真实 AI 调用、桌面真窗口待人工联调。回写 SPEC-001/PRD 尚未做。
 
 ## 9. 非目标
 

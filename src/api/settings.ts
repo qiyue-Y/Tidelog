@@ -3,6 +3,8 @@ import type { ThemePreference } from "../lib/theme";
 
 export interface Settings {
   theme: ThemePreference | null;
+  aiBaseUrl?: string | null;
+  aiModel?: string | null;
 }
 
 export type CloseAction = "tray" | "exit";

@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { SummaryView } from "./ai";
 
 export type DayState = "rest" | "tasks_only" | "recorded" | "future";
 
@@ -41,6 +42,11 @@ export interface RepeatedWord {
   dates: string[];
 }
 
+export interface WeekAi {
+  summary: SummaryView | null;
+  error?: string;
+}
+
 export interface WeekView {
   weekStart: string;
   weekEnd: string;
@@ -48,6 +54,7 @@ export interface WeekView {
   restCount: number;
   threads: WeekThreadDelta[];
   repeatedWords: RepeatedWord[];
+  ai: WeekAi;
 }
 
 export function getWeek(weekStart: string): Promise<WeekView> {

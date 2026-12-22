@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use chrono::{Duration, NaiveDate};
 use serde::Serialize;
 
+use super::summaries::SummaryView;
 use super::{AppError, Db};
 use crate::domain::logical_date::week_start;
 use crate::domain::word_freq::{RepeatedWord, repeated_words};
@@ -50,6 +51,14 @@ pub struct WeekThreadDelta {
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct WeekAi {
+    pub summary: Option<SummaryView>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct WeekView {
     pub week_start: String,
     pub week_end: String,
@@ -57,6 +66,7 @@ pub struct WeekView {
     pub rest_count: i64,
     pub threads: Vec<WeekThreadDelta>,
     pub repeated_words: Vec<RepeatedWord>,
+    pub ai: WeekAi,
 }
 
 impl Db {
@@ -235,6 +245,10 @@ impl Db {
             rest_count,
             threads,
             repeated_words: repeated_words(&docs),
+            ai: WeekAi {
+                summary: None,
+                error: None,
+            },
         })
     }
 }

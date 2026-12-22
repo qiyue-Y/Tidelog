@@ -21,6 +21,7 @@ const view: WeekView = {
     quotes: [{ entryId: "entry", date: "2026-12-07", quote: "记录参数" }],
   }],
   repeatedWords: [],
+  ai: { summary: null },
 };
 
 describe("week api", () => {

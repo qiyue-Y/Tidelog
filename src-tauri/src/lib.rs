@@ -1,6 +1,8 @@
+mod ai;
 mod commands;
 mod db;
 mod domain;
+mod secrets;
 
 use std::path::PathBuf;
 
@@ -104,6 +106,7 @@ pub fn run() {
                 None => app.path().app_local_data_dir()?,
             };
             std::fs::create_dir_all(&data_dir)?;
+            secrets::init(data_dir.clone());
             let db = Db::open(data_dir.join(DB_FILE_NAME))?;
             app.manage(db);
             setup_tray(app)?;
@@ -152,6 +155,16 @@ pub fn run() {
             commands::week::get_week,
             commands::settings::get_settings,
             commands::settings::set_settings,
+            commands::ai::set_ai_key,
+            commands::ai::get_ai_key_status,
+            commands::ai::test_ai_connection,
+            commands::ai::list_ai_models,
+            commands::ai::extract_tasks,
+            commands::ai::generate_week,
+            commands::ai::update_summary,
+            commands::ai::save_manual_summary,
+            commands::ai::get_summary,
+            commands::ai::list_summaries,
             commands::settings::get_close_action,
             commands::settings::set_close_action,
             commands::app::hide_main_window,

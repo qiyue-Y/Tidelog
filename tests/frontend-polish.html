@@ -16,7 +16,7 @@
   const words = [], mentions = [];
   let fail = "get_entry", finish;
   function readWeek(weekStart) {
-    if (weekStart !== monday) return { weekStart, weekEnd: "2026-12-13", days: [], threads: [], repeatedWords: [] };
+    if (weekStart !== monday) return { weekStart, weekEnd: "2026-12-13", days: [], restCount: 0, threads: [], repeatedWords: [], ai: { summary: null } };
     const deltas = threads.map(thread => {
       const quotes = days.filter(day => day.state !== 'future').flatMap(day => mentions
         .filter(m => m.threadId === thread.id && m.entryId === day.entryId)
@@ -24,7 +24,7 @@
       return { ...thread, quotes, lastDate: quotes.at(-1)?.date ?? monday,
         mentionCount: Number(task.threadId === thread.id) + quotes.length };
     }).filter(thread => thread.mentionCount);
-    return structuredClone({ weekStart, weekEnd: "2026-12-20", days, threads: deltas, repeatedWords: words });
+    return structuredClone({ weekStart, weekEnd: "2026-12-20", days, threads: deltas, repeatedWords: words, ai: { summary: null } });
   }
   window.__TAURI_INTERNALS__ = {
     metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },
@@ -33,7 +33,8 @@
       if (command === fail) throw Error("模拟异常");
       const { date } = args;
       switch (command) {
-        case "get_settings": return { theme: "light" };
+        case "get_settings": return { theme: "light", aiBaseUrl: "", aiModel: "" };
+        case "get_ai_key_status": return { configured: false };
         case "get_sticky_note": return { enabled: false };
         case "get_close_action": return "tray";
         case "get_logical_date": return { date: "2026-12-15", weekStart: "2026-12-14" };
@@ -160,7 +161,7 @@
     };
     const back = async () => { await click('[title="今天"]'); await click(week); };
     const fits = () => check(q('.content').scrollWidth <= q('.content').clientWidth, '周页横向溢出');
-    const noLegacy = () => check(!/线|接入 AI|本周做了什么|不归类/.test(q('.week-page').textContent), '仍有旧文案');
+    const noLegacy = () => check(!/线|接入 AI|不归类/.test(q('.week-page').textContent), '仍有旧文案');
     check(q('.nav-item:disabled .nav-text').textContent === '主题' && q('.nav-item:disabled').title === '主题', '主题入口文案或禁用状态有误');
     await click(prev);
     days[0].body = '   ';

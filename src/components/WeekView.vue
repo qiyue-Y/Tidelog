@@ -3,6 +3,17 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import { getLogicalDate } from "../api/entries";
 import { getWeek, type WeekTask, type WeekView } from "../api/week";
 import {
+  generateWeek,
+  getAiKeyStatus,
+  getSummary,
+  listSummaries,
+  saveManualSummary,
+  updateSummary,
+  type SummaryBrief,
+  type SummaryView,
+} from "../api/ai";
+import { getSettings } from "../api/settings";
+import {
   addMention,
   assignTaskThread,
   createThread,
@@ -100,6 +111,10 @@ async function loadWeek(start?: string) {
     ]);
     week.value = view;
     threads.value = threadList;
+    summaryEditor.value = null;
+    summaryError.value = "";
+    syncSummaryView();
+    void loadVersions();
   } catch (error) {
     loadError.value = `读取周复盘失败：${errorMessage(error)}`;
   } finally {
@@ -261,6 +276,115 @@ function onSelectionChange() {
   void nextTick(positionQuote);
 }
 
+const aiReady = ref(false);
+const summaryBusy = ref(false);
+const summaryError = ref("");
+const weekVersions = ref<SummaryBrief[]>([]);
+const selectedVersion = ref("");
+const viewSummary = ref<SummaryView | null>(null);
+const summaryEditor = ref<{ mode: "edit" | "manual"; draft: string } | null>(null);
+const currentSummary = computed(() => week.value?.ai.summary ?? null);
+
+async function loadAiReady() {
+  try {
+    const settings = await getSettings();
+    aiReady.value =
+      (await getAiKeyStatus()).configured &&
+      !!(settings.aiBaseUrl ?? "").trim() &&
+      !!(settings.aiModel ?? "").trim();
+  } catch {
+    aiReady.value = false;
+  }
+}
+
+async function loadVersions() {
+  try {
+    const all = await listSummaries("week", 50);
+    weekVersions.value = all.filter((item) => item.periodStart === weekStart.value);
+  } catch {
+    weekVersions.value = [];
+  }
+}
+
+function syncSummaryView() {
+  viewSummary.value = currentSummary.value;
+  selectedVersion.value = currentSummary.value?.id ?? "";
+}
+
+async function loadVersion(id: string) {
+  if (!id) {
+    syncSummaryView();
+    return;
+  }
+  try {
+    viewSummary.value = await getSummary(id);
+    summaryError.value = "";
+  } catch (error) {
+    summaryError.value = errorMessage(error);
+  }
+}
+
+async function afterSummaryWrite() {
+  await refreshWeek();
+  syncSummaryView();
+  await loadVersions();
+}
+
+async function generate() {
+  if (summaryBusy.value || !aiReady.value) return;
+  summaryBusy.value = true;
+  summaryError.value = "";
+  try {
+    await generateWeek(weekStart.value);
+    await afterSummaryWrite();
+  } catch (error) {
+    summaryError.value = errorMessage(error);
+  } finally {
+    summaryBusy.value = false;
+  }
+}
+
+function openEdit() {
+  const current = currentSummary.value;
+  if (!current) return;
+  summaryEditor.value = { mode: "edit", draft: current.body.did.join("\n") };
+}
+
+function openManual() {
+  summaryEditor.value = {
+    mode: "manual",
+    draft: currentSummary.value?.body.did.join("\n") ?? "",
+  };
+}
+
+async function saveEditor() {
+  const editor = summaryEditor.value;
+  if (!editor || summaryBusy.value) return;
+  summaryBusy.value = true;
+  summaryError.value = "";
+  try {
+    if (editor.mode === "edit" && currentSummary.value) {
+      await updateSummary(currentSummary.value.id, editor.draft);
+    } else {
+      await saveManualSummary(weekStart.value, editor.draft);
+    }
+    summaryEditor.value = null;
+    await afterSummaryWrite();
+  } catch (error) {
+    summaryError.value = errorMessage(error);
+  } finally {
+    summaryBusy.value = false;
+  }
+}
+
+function threadName(id: string): string {
+  return (
+    week.value?.threads.find((thread) => thread.id === id)?.name ??
+    threads.value.find((thread) => thread.id === id)?.name ??
+    id
+  );
+}
+
 onMounted(() => {
   document.addEventListener("selectionchange", onSelectionChange);
   document.addEventListener("scroll", positionQuote, true);
@@ -268,6 +392,7 @@ onMounted(() => {
   observer = new ResizeObserver(measurePreviews);
   if (weekPage.value) observer.observe(weekPage.value);
   void loadWeek();
+  void loadAiReady();
 });
 
 onBeforeUnmount(() => {
@@ -310,6 +435,60 @@ onBeforeUnmount(() => {
       <button type="button" class="primary" @click="emit('openDate')">去写今天</button>
     </section>
     <template v-else>
+      <section class="card week-summary">
+        <h2>本周做了什么</h2>
+        <div v-if="viewSummary" class="summary-body">
+          <div class="summary-meta">
+            <select
+              v-model="selectedVersion"
+              class="thread-picker"
+              aria-label="摘要版本"
+              @change="loadVersion(selectedVersion)"
+            >
+              <option v-for="item in weekVersions" :key="item.id" :value="item.id">
+                v{{ item.version }}{{ item.edited ? " · 已编辑" : "" }}
+              </option>
+            </select>
+            <span v-if="viewSummary.edited" class="summary-tag">已编辑</span>
+            <span v-if="isCurrentWeek" class="summary-note">统计截至逻辑今天</span>
+          </div>
+          <ul class="summary-did">
+            <li v-for="(line, index) in viewSummary.body.did" :key="index">{{ line }}</li>
+          </ul>
+          <ul v-if="viewSummary.body.threadNotes.length" class="summary-notes">
+            <li v-for="note in viewSummary.body.threadNotes" :key="note.id">
+              {{ threadName(note.id) }} · {{ note.note }}
+            </li>
+          </ul>
+          <div class="summary-actions">
+            <button type="button" class="primary" :disabled="summaryBusy || !aiReady" @click="generate">
+              {{ summaryBusy ? "生成中…" : "重新生成" }}
+            </button>
+            <button type="button" class="ghost" @click="openEdit">编辑</button>
+            <button type="button" class="ghost" @click="openManual">手动填写</button>
+          </div>
+        </div>
+        <div v-else class="summary-empty">
+          <p>AI 只压缩本周记录，不评价、不建议。</p>
+          <div class="summary-actions">
+            <button type="button" class="primary" :disabled="summaryBusy || !aiReady" @click="generate">
+              {{ summaryBusy ? "生成中…" : "生成摘要" }}
+            </button>
+            <button type="button" class="ghost" @click="openManual">手动填写</button>
+          </div>
+          <p v-if="!aiReady" class="summary-note">配置 AI 后可生成；现在可手动填写。</p>
+        </div>
+        <div v-if="summaryEditor" class="summary-editor">
+          <textarea v-model="summaryEditor.draft" rows="4" aria-label="摘要正文"></textarea>
+          <div class="summary-actions">
+            <button type="button" class="primary" :disabled="summaryBusy" @click="saveEditor">保存</button>
+            <button type="button" class="ghost" @click="summaryEditor = null">取消</button>
+          </div>
+        </div>
+        <p v-if="summaryError" role="status">{{ summaryError }}</p>
+        <p v-if="week.ai.error" role="status">{{ week.ai.error }}</p>
+      </section>
+
       <nav class="week-moods" aria-label="周心情">
         <button v-for="day in week.days" :key="day.date" type="button"
           :disabled="day.state === 'future' || busy"
@@ -451,8 +630,9 @@ onBeforeUnmount(() => {
 .week-head, .new-thread, .words, .word-list, .quote-bar, .quote-thread-picker { flex-wrap: wrap; }
 h1, h2, h3, p, ul { margin: 0; }
 h1 {
-  font: 600 34px/1.1 var(--font-date);
-  letter-spacing: -0.03em;
+  font: 600 38px/1.08 var(--font-date);
+  letter-spacing: -0.035em;
+  white-space: nowrap;
 }
 h2 { font-size: 18px; font-weight: 600; }
 h3, small, .year, .empty-week p, [role="status"] { color: var(--muted); }
@@ -572,6 +752,33 @@ button.toggle-button:not(.icon-button) { border: 0; padding: 4px 0; }
   font-size: var(--text-small);
 }
 .quote-thread-picker { flex-basis: 100%; min-width: 0; }
+.week-summary { display: flex; flex-direction: column; gap: 10px; }
+.summary-meta { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.summary-tag {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 13px;
+}
+.summary-note { color: var(--muted); font-size: 13px; }
+.summary-did { margin: 0; padding-left: 1.3em; display: flex; flex-direction: column; gap: 4px; }
+.summary-did li { font-size: 16px; }
+.summary-notes { margin: 0; padding-left: 1.3em; color: var(--muted); }
+.summary-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.summary-empty p { color: var(--muted); }
+.summary-editor textarea {
+  width: 100%;
+  min-height: 96px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--text-small);
+  resize: vertical;
+}
 @media (prefers-reduced-motion: reduce) {
   * { transition-duration: 0ms !important; }
 }

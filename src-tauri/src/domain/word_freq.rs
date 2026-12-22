@@ -99,6 +99,17 @@ fn jieba() -> &'static Jieba {
     JIEBA.get_or_init(Jieba::new)
 }
 
+/// 摘要可溯源校验用：>=2 字、去停用词的词元集合。
+pub fn content_tokens(text: &str) -> std::collections::HashSet<String> {
+    jieba()
+        .tag(text, false)
+        .into_iter()
+        .map(|token| token.word)
+        .filter(|word| word.chars().count() >= 2 && !STOPWORDS.contains(word))
+        .map(str::to_string)
+        .collect()
+}
+
 pub fn repeated_words(docs: &[(String, String)]) -> Vec<RepeatedWord> {
     let jieba = jieba();
     let mut counts: HashMap<String, usize> = HashMap::new();
