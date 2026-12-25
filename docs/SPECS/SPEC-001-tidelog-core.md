@@ -593,6 +593,8 @@ M3 已实现（2026-12-15，详见 `SPEC-003`）：周导航（前一周 / 后�
 
 ## 7. 同步协议（P2，契约先定）
 
+> 2026-12-25：桌面端实现见 `docs/SPECS/SPEC-008-lan-sync.md`；`entries`/`summaries` 确定性 id、`thread_aliases`/`merge_logs` 同步列、`sync_peers`、配对/信封/端点/游标细节以 SPEC-008 为准（Android 客户端见 `SPEC-009`）。
+
 ### 7.1 基本假设
 
 - 两台设备（桌面 + 手机），不设中心。

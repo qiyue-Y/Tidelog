@@ -3,6 +3,7 @@ mod commands;
 mod db;
 mod domain;
 mod secrets;
+mod sync;
 
 use std::path::PathBuf;
 
@@ -108,7 +109,9 @@ pub fn run() {
             std::fs::create_dir_all(&data_dir)?;
             secrets::init(data_dir.clone());
             let db = Db::open(data_dir.join(DB_FILE_NAME))?;
+            let sync_runtime = sync::runtime::SyncRuntime::new(db.clone(), data_dir.clone());
             app.manage(db);
+            app.manage(sync_runtime);
             setup_tray(app)?;
 
             let start_hidden = std::env::args().any(|arg| arg == "--hidden");
@@ -181,7 +184,18 @@ pub fn run() {
             commands::sticky::set_sticky_note,
             commands::sticky::set_sticky_collapsed,
             commands::sticky::save_sticky_position,
-            commands::sticky::open_main_window
+            commands::sticky::open_main_window,
+            commands::sync::start_sync_listen,
+            commands::sync::stop_sync_listen,
+            commands::sync::get_sync_state,
+            commands::sync::request_pair,
+            commands::sync::cancel_pair,
+            commands::sync::submit_pair_code,
+            commands::sync::reject_pair,
+            commands::sync::preview_sync,
+            commands::sync::run_sync,
+            commands::sync::list_conflict_copies,
+            commands::sync::resolve_conflict_copy
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -5,6 +5,7 @@ export interface Settings {
   theme: ThemePreference | null;
   aiBaseUrl?: string | null;
   aiModel?: string | null;
+  deviceName?: string | null;
 }
 
 export type CloseAction = "tray" | "exit";

@@ -5,7 +5,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
 use super::tasks::TaskView;
-use super::{AppError, Db, meta_get, new_uuid, next_seq, now_iso};
+use super::{AppError, Db, alias_row_id, meta_get, new_uuid, next_seq, now_iso};
 use crate::domain::logical_date::logical_date;
 
 #[derive(Debug, Serialize)]
@@ -79,6 +79,74 @@ struct MergePayload {
 }
 
 const DORMANT_DAYS: i64 = 30;
+
+/// 新增/恢复别名；返回 true 表示本次由无到有（合并撤销时据此记录 added_aliases）。
+fn add_alias(tx: &Connection, thread_id: &str, alias: &str, now: &str) -> Result<bool, AppError> {
+    let id = alias_row_id(thread_id, alias);
+    let existing: Option<(Option<String>, String)> = tx
+        .query_row(
+            "SELECT deleted_at, version_id FROM thread_aliases WHERE id = ?1",
+            [&id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    let device = meta_get(tx, "deviceId")?;
+    match existing {
+        Some((None, _)) => Ok(false),
+        Some((Some(_), old_version)) => {
+            let version = new_uuid(tx)?;
+            let seq = next_seq(tx)?;
+            tx.execute(
+                "UPDATE thread_aliases
+                 SET deleted_at = NULL, version_id = ?1, base_version_id = ?2,
+                     updated_at = ?3, origin_device = ?4, seq = ?5
+                 WHERE id = ?6",
+                params![&version, &old_version, now, &device, seq, &id],
+            )?;
+            Ok(true)
+        }
+        None => {
+            let version = new_uuid(tx)?;
+            let seq = next_seq(tx)?;
+            tx.execute(
+                "INSERT INTO thread_aliases (
+                   id, thread_id, alias, created_at,
+                   version_id, base_version_id, updated_at, origin_device, seq, deleted_at
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, NULL, ?4, ?6, ?7, NULL)",
+                params![&id, thread_id, alias, now, &version, &device, seq],
+            )?;
+            Ok(true)
+        }
+    }
+}
+
+fn remove_alias(tx: &Connection, thread_id: &str, alias: &str, now: &str) -> Result<(), AppError> {
+    let id = alias_row_id(thread_id, alias);
+    let existing: Option<(String, Option<String>)> = tx
+        .query_row(
+            "SELECT version_id, deleted_at FROM thread_aliases WHERE id = ?1",
+            [&id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    let Some((old_version, deleted_at)) = existing else {
+        return Ok(());
+    };
+    if deleted_at.is_some() {
+        return Ok(());
+    }
+    let version = new_uuid(tx)?;
+    let seq = next_seq(tx)?;
+    let device = meta_get(tx, "deviceId")?;
+    tx.execute(
+        "UPDATE thread_aliases
+         SET deleted_at = ?1, version_id = ?2, base_version_id = ?3,
+             updated_at = ?1, origin_device = ?4, seq = ?5
+         WHERE id = ?6",
+        params![now, &version, &old_version, &device, seq, &id],
+    )?;
+    Ok(())
+}
 
 impl Db {
     fn logical_today_date(&self) -> Result<NaiveDate, AppError> {
@@ -288,11 +356,7 @@ impl Db {
             let now = now_iso();
             let version = new_uuid(&tx)?;
             let seq = next_seq(&tx)?;
-            tx.execute(
-                "INSERT OR IGNORE INTO thread_aliases (thread_id, alias, created_at)
-                 VALUES (?1, ?2, ?3)",
-                params![id, old_name, &now],
-            )?;
+            add_alias(&tx, id, &old_name, &now)?;
             tx.execute(
                 "UPDATE threads
                  SET name = ?1, version_id = ?2, base_version_id = version_id,
@@ -438,22 +502,14 @@ impl Db {
         let now = now_iso();
         let mut added_aliases = Vec::new();
         for source in &sources {
-            let exists: i64 = tx.query_row(
-                "SELECT COUNT(*) FROM thread_aliases WHERE thread_id = ?1 AND alias = ?2",
-                params![target_id, &source.name],
-                |row| row.get(0),
-            )?;
-            if exists == 0 {
-                tx.execute(
-                    "INSERT OR IGNORE INTO thread_aliases (thread_id, alias, created_at)
-                     VALUES (?1, ?2, ?3)",
-                    params![target_id, &source.name, &now],
-                )?;
+            if add_alias(&tx, target_id, &source.name, &now)? {
                 added_aliases.push(source.name.clone());
             }
         }
 
         let merge_log_id = new_uuid(&tx)?;
+        let merge_version = new_uuid(&tx)?;
+        let merge_seq = next_seq(&tx)?;
         let payload = serde_json::to_string(&MergePayload {
             sources,
             mentions: mention_refs.clone(),
@@ -462,9 +518,19 @@ impl Db {
         })
         .map_err(|error| AppError::new("IO_ERROR", format!("合并记录序列化失败：{error}")))?;
         tx.execute(
-            "INSERT INTO merge_logs (id, target_thread_id, payload, created_at, undone_at)
-             VALUES (?1, ?2, ?3, ?4, NULL)",
-            params![&merge_log_id, target_id, payload, &now],
+            "INSERT INTO merge_logs (
+               id, target_thread_id, payload, created_at, undone_at,
+               version_id, base_version_id, updated_at, origin_device, seq, deleted_at
+             ) VALUES (?1, ?2, ?3, ?4, NULL, ?5, NULL, ?4, ?6, ?7, NULL)",
+            params![
+                &merge_log_id,
+                target_id,
+                payload,
+                &now,
+                &merge_version,
+                &device,
+                merge_seq
+            ],
         )?;
 
         for mention in &mention_refs {
@@ -518,14 +584,15 @@ impl Db {
         let today = self.logical_today_date()?;
         let mut conn = self.lock()?;
         let tx = conn.transaction()?;
-        let row: Option<(String, String, Option<String>)> = tx
+        let row: Option<(String, String, Option<String>, String)> = tx
             .query_row(
-                "SELECT target_thread_id, payload, undone_at FROM merge_logs WHERE id = ?1",
+                "SELECT target_thread_id, payload, undone_at, version_id
+                 FROM merge_logs WHERE id = ?1",
                 [merge_log_id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
             )
             .optional()?;
-        let Some((target_id, payload, undone_at)) = row else {
+        let Some((target_id, payload, undone_at, merge_version_id)) = row else {
             return Err(AppError::new("NOT_FOUND", "合并记录不存在"));
         };
         if undone_at.is_some() {
@@ -570,14 +637,23 @@ impl Db {
             )?;
         }
         for alias in &payload.added_aliases {
-            tx.execute(
-                "DELETE FROM thread_aliases WHERE thread_id = ?1 AND alias = ?2",
-                params![&target_id, alias],
-            )?;
+            remove_alias(&tx, &target_id, alias, &now)?;
         }
+        let merge_version = new_uuid(&tx)?;
+        let merge_seq = next_seq(&tx)?;
         tx.execute(
-            "UPDATE merge_logs SET undone_at = ?1 WHERE id = ?2",
-            params![&now, merge_log_id],
+            "UPDATE merge_logs
+             SET undone_at = ?1, version_id = ?2, base_version_id = ?3,
+                 updated_at = ?1, origin_device = ?4, seq = ?5
+             WHERE id = ?6",
+            params![
+                &now,
+                &merge_version,
+                &merge_version_id,
+                &device,
+                merge_seq,
+                merge_log_id
+            ],
         )?;
         let version = new_uuid(&tx)?;
         let seq = next_seq(&tx)?;
@@ -1212,7 +1288,7 @@ mod tests {
         {
             let conn = db.lock().unwrap();
             let aliases: Vec<String> = conn
-                .prepare("SELECT alias FROM thread_aliases WHERE thread_id = ?1 ORDER BY alias")
+                .prepare("SELECT alias FROM thread_aliases WHERE thread_id = ?1 AND deleted_at IS NULL ORDER BY alias")
                 .unwrap()
                 .query_map([&first.id], |row| row.get(0))
                 .unwrap()
@@ -1226,7 +1302,7 @@ mod tests {
             let conn = db.lock().unwrap();
             let count: i64 = conn
                 .query_row(
-                    "SELECT COUNT(*) FROM thread_aliases WHERE thread_id = ?1",
+                    "SELECT COUNT(*) FROM thread_aliases WHERE thread_id = ?1 AND deleted_at IS NULL",
                     [&first.id],
                     |row| row.get(0),
                 )
@@ -1290,7 +1366,9 @@ mod tests {
         {
             let conn = db.lock().unwrap();
             let aliases: Vec<String> = conn
-                .prepare("SELECT alias FROM thread_aliases WHERE thread_id = ?1")
+                .prepare(
+                    "SELECT alias FROM thread_aliases WHERE thread_id = ?1 AND deleted_at IS NULL",
+                )
                 .unwrap()
                 .query_map([&target.id], |row| row.get(0))
                 .unwrap()
@@ -1321,7 +1399,7 @@ mod tests {
             let conn = db.lock().unwrap();
             let aliases: i64 = conn
                 .query_row(
-                    "SELECT COUNT(*) FROM thread_aliases WHERE thread_id = ?1",
+                    "SELECT COUNT(*) FROM thread_aliases WHERE thread_id = ?1 AND deleted_at IS NULL",
                     [&target.id],
                     |row| row.get(0),
                 )

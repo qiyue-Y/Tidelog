@@ -3,7 +3,7 @@ use rusqlite::{OptionalExtension, Row, params};
 use serde::Serialize;
 
 use super::tasks::{TaskView, revalidate_tasks, tasks_for};
-use super::{AppError, Db, meta_get, new_uuid, next_seq, now_iso};
+use super::{AppError, Db, entry_row_id, meta_get, new_uuid, next_seq, now_iso};
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -110,7 +110,7 @@ impl Db {
 
         let (id, base_version) = match &existing {
             Some((id, version)) => (id.clone(), Some(version.clone())),
-            None => (new_uuid(&tx)?, None),
+            None => (entry_row_id(&date), None),
         };
         let version = new_uuid(&tx)?;
         let seq = next_seq(&tx)?;

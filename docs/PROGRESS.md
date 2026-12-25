@@ -5,6 +5,8 @@
 
 ## 当前阶段
 
+2026-12-25（M7 局域网同步，SPEC-008）：设置页「AI」卡后新增「局域网同步」卡（设备名、查找附近设备/本机地址/发现列表、手输 IP:端口、发起方 6 位配对码与倒计时、被动方输入码确认/拒绝、对端立即同步与大传输确认、冲突副本查看/设为当前/忽略）；新增迁移 `0004_sync.sql` + `db/schema_v4.rs`：`entries` 改确定性 id `e-<日期>`（同步改 tasks/thread_mentions 引用）、`summaries` 改 `s-<kind>-<start>-v<version>`、`thread_aliases` 重建为 id 主键+同步列+软删除、`merge_logs` 补同步列、新增 `sync_peers`；`Settings` 增加 `deviceName`（缺省「我的电脑」）；新增 `sync/` 模块（`merge` 行合并/冲突副本/差量游标、`crypto` Argon2id + XChaCha20-Poly1305、`keys` 配对密钥文件 DPAPI+AES-GCM、`runtime` 临时 axum 服务/mDNS/空闲 3 分钟关闭、`server` `/sync/*` 端点、`session` 客户端与配对轮询）与 11 个命令；新增依赖 `axum`、`tokio`、`mdns-sd`、`argon2`、`chacha20poly1305`、`if-addrs`（用户 2026-12-25 批准）。`check:rs` 94 项、`check:web` 49 项全绿；浏览器 `/tests/sync-card.html` PASS（含 1000×600 明暗无溢出），既有 `/tests/frontend-polish.html`、`/tests/ai-flows.html`、`/tests/threads-page.html` 均 PASS；Rust 覆盖迁移 0004、合并分支/冲突副本/游标/200 行分批/配对校验 5 次/HTTP 集成（回环起监听、配对、双向同步、并发冲突与切回）。未做真实双机/真窗口人工验收（Windows 防火墙与 mDNS 实际表现待测）。
+
 2026-12-25（周页再调）：周复盘去掉「本周做了什么」整块（前端移除周摘要 UI 与相关状态，`generate_week` 等 Rust 命令、API、`get_week.ai` 保留）；「本周任务」文案改为「本周事项」，每条事项前显示所属日期（MM-DD，如 12-22，数据来自 `task.date`）；`check:web`、三套浏览器回归 PASS，1000×600/1280×880 截图核对无溢出。未做真实 Tauri 窗口与人工验收。
 
 2026-12-25（周页界面微调）：周复盘「心情概览」移到「本周做了什么」上方并去掉分割线；删除摘要区「统计截至逻辑今天」小字；页面区块间距 20→28px、每日记录卡片间距 12→16px、摘要卡内间距 10→12px；每日记录只保留正文与心情（仅任务日不再生成每日记录卡，任务与 stale 提示只在「本周任务」显示）；新增 `src/components/SelectMenu.vue` 自绘下拉，替换周页全部原生 `<select>`（任务「添加主题」、周摘要版本、新建主题类型），使用 `--card` / `--line` / `--accent` / 新增 `--shadow-pop` token，支持方向键、Home/End、Enter、Esc、点击外部关闭；`check:web`、`/tests/frontend-polish.html`、`/tests/ai-flows.html`、`/tests/threads-page.html` PASS；1280×880、1000×600 明暗截图核对无横向溢出。同日审查员复核摘要卡后补：`.summary-body` / `.summary-empty` / `.summary-editor` 改纵向 flex、间距 12px（修复列表紧贴按钮）；`.summary-tag` / `.summary-note` 13px→15px 基线；多版本时不再重复显示「已编辑」徽标；摘要操作按钮统一 100×36 并在卡片内右对齐。浏览器实测单版本摘要卡列表与按钮间距 12px、三套回归 PASS。PRD v0.20、SPEC-003 v0.5、SPEC-006 v0.3 已同步。未做真实 Tauri 窗口与人工验收；该补丁未重新编译 exe。
@@ -86,6 +88,7 @@
 3. M4 已实现（2026-12-21，SPEC-005 v0.2 / SPEC-006 v0.2）：AI 任务提取（`extract_tasks` + 今天页「提取任务」候选/收下/忽略/取消/`accept_task`）、周摘要（`generate_week` / `update_summary` / `save_manual_summary` / `get_summary` / `list_summaries`，周页「本周做了什么」区含版本切换与手动填写）、AI 配置与密钥（A2：DPAPI 包 master key + AES-256-GCM 密文文件 `ai_key.key` / `ai_key.dat`，不走 Windows 凭据管理器）、黑名单词整条丢弃。待人工验收与真实密钥联调。
 4. M5 第一部分「主题」页已实现（2026-12-25，SPEC-007 v0.1，用户对齐：仅事件线可归档且可取消、历史周复盘保留归档/休眠提及、撤销合并在目标详情顶部、本轮只做主题页）；待人工验收与真实窗口验证。下一轮：M5 剩余月度/年度复盘、M6 导出与每日快照。
 5. 安装版验收（MSI/NSIS、`--hidden` 启动）等功能彻底稳定之后再统一做（用户 2026-12-20 决定）。
+6. M7 局域网同步已实现（2026-12-25，SPEC-008 v0.2，用户已拍板 §10 与依赖）：待真实双机/真窗口人工验收（Windows 防火墙、mDNS 被拦时改手动地址）。Android 端见 SPEC-009（用户已确认移动端不打包 OPPO Sans、只做同步发起方；F3 今天页范围待确认），尚未开工。
 
 当前环境重启用（Git Bash）：
 ```

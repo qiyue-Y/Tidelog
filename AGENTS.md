@@ -2,13 +2,13 @@
 
 给下一次接手这个仓库的 Agent 看的。只写「从代码里读不出来的东西」。
 
-> 最后整理：2026-12-25（M5 主题页第一版实现后）。
+> 最后整理：2026-12-25（M7 局域网同步实现后）。
 
 ## 这是什么
 
 个人日记 + 周复盘桌面应用。单用户、无账号、数据只在本机。
-Windows 桌面端（Tauri 2 + Rust + Vue 3 + TypeScript）。**Android 与多端同步已推迟，本期不写。**
-当前阶段：2026-12-25 完成 M5 第一部分「主题」页（SPEC-007）：侧栏「主题」启用；活跃/已归档/全部筛选，列表展示类型、提及次数、首次/最近提及日与最近三次日期，超 30 天无提及标「休眠」置底（逻辑日派生、不写 `dormant`）；详情按时间正序列全部提及并可点日期跳回当天；改名（旧名进 `thread_aliases`）；合并（仅活跃主题，提及与任务归属迁移、来源软删除、来源名进别名，记录存 `merge_logs` 迁移 `0003`）与撤销（目标详情顶部提示，完整还原）；仅事件线可归档/取消归档；`get_week` 不再按主题状态过滤，归档/休眠主题当周提及保留。M4 AI（SPEC-005/006）已实现待真实密钥联调。`check:rs` 78、`check:web` 45 全绿，浏览器 `/tests/threads-page.html` PASS。下一步：主题页人工验收与真实窗口验证、M5 剩余月度/年度复盘、M6 导出与快照；底部不加独立模块；安装版与 `--hidden` 自启动验收等功能彻底稳定之后统一做。每轮开工第一件事读 `docs/PROGRESS.md`。
+Windows 桌面端（Tauri 2 + Rust + Vue 3 + TypeScript）+ 局域网同步；Android 端见 SPEC-009（待开工）。
+当前阶段：2026-12-25 实现 M7 局域网同步（SPEC-008）：设置页新增「局域网同步」卡（设备名、临时监听 + mDNS/手输地址、6 位配对码、立即同步/大传输确认、冲突副本）；迁移 `0004_sync.sql` 落地确定性 id（`entries` = `e-<日期>`、`summaries` = `s-<kind>-<start>-v<version>`）、`thread_aliases`/`merge_logs` 同步列、`sync_peers`；`sync/` 模块实现行合并/冲突副本/游标、Argon2id + XChaCha20-Poly1305、`/sync/*` 端点和客户端；`plan_days` 不同步，计划继承只在桌面端执行。M5 主题页（SPEC-007）与 M4 AI（SPEC-005/006）均已实现待人工验收。`check:rs` 94、`check:web` 49 全绿，`/tests/sync-card.html` 与既有三个浏览器 test 页 PASS。下一步：M7 真实双机/真窗口人工验收、M5 剩余月度/年度复盘、M6 导出与快照；Android 端 SPEC-009（已定不打包 OPPO Sans、只做发起方）尚未开工。每轮开工第一件事读 `docs/PROGRESS.md`。
 
 ## 文档地图（读哪个）
 
@@ -17,6 +17,8 @@ Windows 桌面端（Tauri 2 + Rust + Vue 3 + TypeScript）。**Android 与多端
 | `PRD.html` v0.21 | 产品定义，**唯一事实源**。含明确不做的事 | 任何需求判断有疑问时 |
 | `docs/SPECS/SPEC-001-tidelog-core.md` v0.23 | 技术设计：选型、表结构、命令契约、不变量、AI 规则 | 动手写代码前必读 |
 | `docs/SPECS/SPEC-007-threads-page.md` v0.1 | M5 第一部分主题页设计（列表/详情/改名/合并撤销/归档） | 改主题页前读 |
+| `docs/SPECS/SPEC-008-lan-sync.md` v0.2 | M7 局域网同步设计（协议/配对/合并/命令/UI） | 改同步或排查同步问题时读 |
+| `docs/SPECS/SPEC-009-android-app.md` v0.2 | M8 Android 端设计（Tauri 2 mobile + 只读周摘要 + 发起方同步） | 做 Android 前读 |
 | `docs/research/ai-iteration-workflow.md` | 迭代节奏调研（外部资料） | 调整工作流程时参考 |
 | `docs/PROGRESS.md` | 当前阶段、下一步、已知缺口 | **每轮开工第一件事读它**，收尾时改它 |
 | `ui/README.md` | 方向 D 定稿、明暗主题、token 清单与落地方式 | 改界面前读 |
@@ -53,6 +55,7 @@ PRD 说做什么，SPEC 说怎么落地。两者冲突时以 PRD 为准，并回
 25. 底部不再加独立模块（2026-12-15 用户决定）：不在今天页下方新增「记忆 / AI 建议」模块，记忆与 AI 的内容放到后续需求实现里（如 M4 AI 任务提取与周摘要等）。安装版验收（MSI/NSIS、`--hidden` 自启动）等功能彻底稳定之后再统一做（2026-12-20 用户决定）。
 26. 周复盘 M3（2026-12-15，详见 `docs/SPECS/SPEC-003-week-review.md`）：侧栏「本周」启用；默认本周，可翻任意历史周，未来周不可进入；当前周标「本周尚未结束」，只统计到逻辑今天（之后日期 `future` 不算休息日）。四块固定顺序：① 本周做了什么（AI 未接前空态占位）→ ② 本周动过的线（含任务归线）→ ③ 反复出现的词（无重复时整块不显示）→ ④ 原文（默认折叠，展开到每天显示正文+任务+心情，可选中正文片段挂到线）。任务归线两步点选（点任务→点线；「不归类」清除），在归线面板可新建线（名称 1..=40 字 + 类型事件/问题，同名活跃线拒绝）；改名/合并/归档/独立线页留 M5。归线与原文挂线都落 `thread_mentions`（任务归线的 quote=任务文本；换线/不归类/删任务软删除旧提及；原文挂线按 `thread_id+entry_id+quote` 幂等），线的提及次数与最近日期均从 `thread_mentions` 派生。词频本地 `jieba-rs` 0.12：素材为本周非 future 日的正文 + 未 stale 任务文本；保留 `n*` 与 `v*` 词性（实测 jieba-rs 把「拖延/熬夜/开会」标成 v、「实验」标成 vn，只留 `n*` 会漏 PRD 例子）+ 停用词 + 长度≥2 + 次数≥3 + 按次数降序取前 5，dates 去重升序。`get_week` 返回 `weekStart/weekEnd/days(含 state: rest|tasks_only|recorded|future, entryId, mood, body, tasks)/restCount/threads/repeatedWords`。
 27. 主题页 M5 第一部分（2026-12-25，详见 `docs/SPECS/SPEC-007-threads-page.md`）：侧栏「主题」启用；用户可见文案统一「主题」。活跃列表与休眠主题组内按最近提及日倒序，超过 30 天无提及（逻辑日）标「休眠」置底，不写 `status='dormant'`、不自动归档；提及次数/首末日期/最近三次日期从 `thread_mentions` 派生，不维护 `threads.first_seen_date`/`last_seen_date`。改名旧名进 `thread_aliases`。合并只允许活跃主题，提及与任务归属迁移到目标、来源软删除、来源名进目标别名，记录存 `merge_logs`（迁移 `0003`），可在目标详情顶部撤销并完整还原。仅事件线可归档/取消归档（问题线只休眠）；归档后不能再归任务或挂片段。`get_week` 不再按主题状态过滤，归档/休眠主题的当周提及仍在周复盘显示。本轮不做 AI 合并提议、删除主题、主题页新建与月度/年度复盘。
+28. 局域网同步 M7（2026-12-25，详见 `docs/SPECS/SPEC-008-lan-sync.md`）：`entries`/`summaries` 用确定性 id（`e-<log_date>`、`s-<kind>-<period_start>-v<version>`，迁移 `0004` 重写旧行与子表引用），`thread_aliases` 重建为 id 主键 + 同步列 + 软删除，`merge_logs` 补同步列，`plan_days` 不同步、计划继承只在桌面端执行；`sync_peers` 记录唯一对端与 `recv_seq`；配对用 6 位码 + Argon2id + XChaCha20-Poly1305 信封，临时监听 47821–47830（3 分钟空闲关闭）+ mDNS + 手输地址；数据走 `/sync/hello|summary|push|pull`，按 `origin_device = 本机 AND seq > 游标` 增量、200 行/1 MiB 分批，并发较晚胜出、落败进 `conflict_copies`（可设为当前/忽略）；设置页加同步卡；新依赖 `axum`/`tokio`/`mdns-sd`/`argon2`/`chacha20poly1305`/`if-addrs` 已于 2026-12-25 批准。
 
 ## 解释与汇报的规矩（用户反馈，硬要求）
 

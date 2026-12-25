@@ -27,8 +27,19 @@ fn normalize_model(raw: &str) -> Result<String, AppError> {
     Ok(trimmed.to_string())
 }
 
-/// 主题 + AI 地址/模型；密钥不在其中（走本机加密文件，见 secrets.rs）。
-/// AI 字段为 None 表示「本次不改动」，避免只保存主题时清掉已有 AI 配置。
+fn normalize_device_name(raw: &str) -> Result<String, AppError> {
+    let trimmed = raw.trim();
+    let len = trimmed.chars().count();
+    if !(1..=40).contains(&len) {
+        return Err(AppError::validation("设备名需为 1..=40 个字符"));
+    }
+    Ok(trimmed.to_string())
+}
+
+const DEFAULT_DEVICE_NAME: &str = "我的电脑";
+
+/// 主题 + AI 地址/模型 + 设备名；密钥不在其中（走本机加密文件，见 secrets.rs）。
+/// AI 字段与设备名为 None 表示「本次不改动」，避免只保存主题时清掉已有配置。
 #[derive(Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
@@ -37,6 +48,8 @@ pub struct Settings {
     pub ai_base_url: Option<String>,
     #[serde(default)]
     pub ai_model: Option<String>,
+    #[serde(default)]
+    pub device_name: Option<String>,
 }
 
 impl Db {
@@ -46,6 +59,10 @@ impl Db {
             theme: meta_get_optional(&conn, "theme")?,
             ai_base_url: Some(meta_get_optional(&conn, "aiBaseUrl")?.unwrap_or_default()),
             ai_model: Some(meta_get_optional(&conn, "aiModel")?.unwrap_or_default()),
+            device_name: Some(
+                meta_get_optional(&conn, "deviceName")?
+                    .unwrap_or_else(|| DEFAULT_DEVICE_NAME.to_string()),
+            ),
         })
     }
 
@@ -68,6 +85,11 @@ impl Db {
             .as_deref()
             .map(normalize_model)
             .transpose()?;
+        let device_name = settings
+            .device_name
+            .as_deref()
+            .map(normalize_device_name)
+            .transpose()?;
 
         let conn = self.lock()?;
         match &settings.theme {
@@ -80,11 +102,26 @@ impl Db {
         if let Some(model) = &model {
             meta_set(&conn, "aiModel", model)?;
         }
+        if let Some(device_name) = &device_name {
+            meta_set(&conn, "deviceName", device_name)?;
+        }
         Ok(Settings {
             theme: settings.theme,
             ai_base_url: base,
             ai_model: model,
+            device_name: Some(device_name.unwrap_or_else(|| {
+                meta_get_optional(&conn, "deviceName")
+                    .ok()
+                    .flatten()
+                    .unwrap_or_else(|| DEFAULT_DEVICE_NAME.to_string())
+            })),
         })
+    }
+
+    pub fn device_name(&self) -> Result<String, AppError> {
+        let conn = self.lock()?;
+        Ok(meta_get_optional(&conn, "deviceName")?
+            .unwrap_or_else(|| DEFAULT_DEVICE_NAME.to_string()))
     }
 
     pub fn ai_config(&self) -> Result<(String, String), AppError> {

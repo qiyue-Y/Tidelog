@@ -2,7 +2,7 @@ use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
 use super::week::WeekDay;
-use super::{AppError, Db, meta_get, new_uuid, next_seq, now_iso};
+use super::{AppError, Db, meta_get, new_uuid, next_seq, now_iso, summary_row_id};
 use crate::domain::word_freq::content_tokens;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -194,7 +194,7 @@ impl Db {
     ) -> Result<SummaryView, AppError> {
         let mut conn = self.lock()?;
         let tx = conn.transaction()?;
-        let id = new_uuid(&tx)?;
+        let id = summary_row_id(kind, period_start, version);
         let version_id = new_uuid(&tx)?;
         let seq = next_seq(&tx)?;
         let device = meta_get(&tx, "deviceId")?;

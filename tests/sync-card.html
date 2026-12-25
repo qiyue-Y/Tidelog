@@ -1,0 +1,287 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>局域网同步设置卡回归测试</title>
+<div id="app"></div>
+<script type="module">
+  // npm run dev 后在浏览器打开 /tests/sync-card.html。只使用内存模拟数据。
+  if (window.__TAURI_INTERNALS__) throw Error("仅供普通浏览器测试");
+  const TODAY = "2026-12-25";
+  const LAST_SYNCED = "2026-12-25T08:30:00.000Z";
+  const entries = {};
+  const plans = {};
+  let seq = 0;
+  let deviceName = "我的电脑";
+  let bigNext = false;
+  let syncCalls = [];
+  const state = {
+    deviceId: "dev-mine",
+    deviceName: "我的电脑",
+    listening: false,
+    port: null,
+    addresses: [],
+    discovered: [],
+    peer: null,
+    pair: null,
+    pendingPair: null,
+    unresolvedConflicts: 0,
+  };
+  let conflicts = [];
+  window.__mock = {
+    state,
+    syncCalls,
+    setConflicts(list) {
+      conflicts = list;
+      state.unresolvedConflicts = list.length;
+    },
+  };
+
+  function error(code, message) { return { code, message }; }
+  function conflictCopy() {
+    return {
+      id: "copy-1",
+      table: "entries",
+      rowId: "e-2026-12-25",
+      createdAt: "2026-12-25T08:00:00.000Z",
+      label: "日记 2026-12-25",
+      content: "旧的一版正文",
+      detail: "心情 4 · 有效",
+    };
+  }
+
+  window.__TAURI_INTERNALS__ = {
+    metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },
+    transformCallback: () => 1,
+    async invoke(command, args = {}) {
+      syncCalls.push([command, structuredClone(args)]);
+      switch (command) {
+        case "get_settings":
+          return { theme: "light", aiBaseUrl: "", aiModel: "", deviceName };
+        case "set_settings":
+          if (typeof args.settings.deviceName === "string") deviceName = args.settings.deviceName;
+          return { theme: args.settings.theme ?? "light", aiBaseUrl: "", aiModel: "", deviceName };
+        case "get_ai_key_status": return { configured: false };
+        case "get_sticky_note": return { enabled: false, edge: "right" };
+        case "get_close_action": return "tray";
+        case "get_autostart_enabled": return false;
+        case "get_logical_date": return { date: TODAY, weekStart: "2026-12-21" };
+        case "get_entry": return entries[args.date] ?? null;
+        case "save_entry":
+          entries[args.date] = { ...args, id: `e-${args.date}`, tasks: [] };
+          return entries[args.date];
+        case "get_plan": return [...(plans[args.date] ?? [])];
+        case "list_threads": return [];
+        case "get_week": return {
+          weekStart: args.weekStart, weekEnd: "2026-12-27", days: [],
+          restCount: 0, threads: [], repeatedWords: [], ai: { summary: null },
+        };
+        case "start_sync_listen":
+          state.listening = true;
+          state.port = 47821;
+          state.addresses = ["192.168.1.5:47821"];
+          state.discovered = [
+            { deviceId: "dev-peer", deviceName: "手机", addr: "192.168.1.9:47821", paired: false },
+          ];
+          return { port: 47821, addresses: [...state.addresses] };
+        case "stop_sync_listen":
+          state.listening = false;
+          state.port = null;
+          state.addresses = [];
+          state.discovered = [];
+          return undefined;
+        case "get_sync_state": return structuredClone(state);
+        case "request_pair":
+          state.pair = {
+            role: "initiator", state: "waiting_code", deviceName: "手机", code: "246810",
+            expiresAt: "2026-12-25T09:00:00.000Z",
+          };
+          return { code: "246810", expiresAt: state.pair.expiresAt };
+        case "cancel_pair":
+          state.pair = null;
+          return undefined;
+        case "submit_pair_code":
+          if (!/^\d{6}$/.test(args.code)) throw error("VALIDATION_FAILED", "配对码为 6 位数字");
+          state.pendingPair = null;
+          state.peer = {
+            deviceId: "dev-peer", deviceName: "手机", lastAddr: "192.168.1.9:47821", lastSyncedAt: null,
+          };
+          return undefined;
+        case "reject_pair":
+          state.pendingPair = null;
+          return undefined;
+        case "preview_sync":
+          if (!state.peer) throw error("SYNC_UNPAIRED", "尚未配对，请先完成配对");
+          if (bigNext) {
+            bigNext = false;
+            return {
+              peerName: "手机",
+              outgoing: { rows: 130, bytes: 2097152 },
+              incoming: { rows: 0, bytes: 0 },
+              needsConfirm: true,
+            };
+          }
+          return {
+            peerName: "手机",
+            outgoing: { rows: 2, bytes: 900 },
+            incoming: { rows: 0, bytes: 0 },
+            needsConfirm: false,
+          };
+        case "run_sync":
+          if (!state.peer) throw error("SYNC_UNPAIRED", "尚未配对，请先完成配对");
+          state.peer.lastSyncedAt = LAST_SYNCED;
+          if (window.__mock.nextConflict) {
+            window.__mock.setConflicts([conflictCopy()]);
+            return { applied: 1, conflicts: 1, outgoingRows: 1, incomingRows: 1 };
+          }
+          return { applied: 2, conflicts: 0, outgoingRows: 2, incomingRows: 0 };
+        case "list_conflict_copies":
+          return structuredClone(conflicts);
+        case "resolve_conflict_copy":
+          conflicts = conflicts.filter(item => item.id !== args.id);
+          state.unresolvedConflicts = conflicts.length;
+          return undefined;
+        default: return false;
+      }
+    },
+  };
+
+  const q = selector => document.querySelector(selector);
+  const all = selector => [...document.querySelectorAll(selector)];
+  const tick = () => new Promise(resolve => requestAnimationFrame(() => resolve()));
+  const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const click = async selector => { q(selector).click(); await tick(); };
+  const clickEl = async el => { el.click(); await tick(); };
+  function set(selector, text) {
+    const el = q(selector);
+    el.focus();
+    el.value = text;
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+  function check(ok, message) { if (!ok) throw Error(message); }
+  const buttonByText = (scope, text) =>
+    [...q(scope).querySelectorAll("button")].find(b => b.textContent.trim() === text);
+  const hasOk = text => all(".sync-ok").some(el => el.textContent.includes(text));
+  const waitSync = async (ms = 120) => { await sleep(ms); };
+  const waitPoll = async () => { await sleep(1150); };
+
+  async function run() {
+    await import("/src/main.ts");
+    await tick(); await sleep(200);
+
+    await click('[title=设置]');
+    await waitSync();
+    check(q(".sync-settings"), "设置页没有局域网同步卡");
+    check(q(".sync-settings .card-head .label")?.textContent === "局域网同步", "同步卡标题错误");
+    const nameInput = q('.sync-settings input[aria-label="设备名"]');
+    check(nameInput && nameInput.value === "我的电脑", "设备名未从设置加载");
+    set('.sync-settings input[aria-label="设备名"]', "书房电脑");
+    nameInput.dispatchEvent(new Event("change", { bubbles: true }));
+    await waitSync();
+    check(deviceName === "书房电脑", "设备名未保存");
+    check(
+      syncCalls.some(([cmd, args]) => cmd === "set_settings" && args.settings.deviceName === "书房电脑"),
+      "set_settings 未带 deviceName",
+    );
+
+    // 查找附近设备：监听、本机地址、发现设备
+    await clickEl(buttonByText(".sync-block", "查找附近设备"));
+    await waitSync();
+    check(q(".sync-settings").innerText.includes("停止查找"), "监听中按钮未变停止查找");
+    check(q(".sync-addr")?.textContent.trim() === "192.168.1.5:47821", "本机地址未显示");
+    const deviceRow = q(".sync-device-list li");
+    check(deviceRow && deviceRow.innerText.includes("手机") && deviceRow.innerText.includes("192.168.1.9:47821"), "发现设备列表错误");
+    check(buttonByText(".sync-device-list", "配对"), "发现设备缺少配对按钮");
+
+    // 发起配对：显示 6 位码 + 取消
+    await clickEl(buttonByText(".sync-device-list", "配对"));
+    await waitSync();
+    check(q(".sync-pair-code")?.textContent.trim() === "246810", "配对码未显示");
+    check(q(".sync-settings").innerText.includes("对方"), "配对提示文案缺失");
+    check(buttonByText(".sync-panel", "取消"), "配对区缺少取消按钮");
+    await clickEl(buttonByText(".sync-panel", "取消"));
+    await waitSync();
+    check(!state.pair, "取消配对后状态未清空");
+
+    // 被动方：pendingPair 经轮询出现，错误码校验与确认
+    state.pendingPair = { deviceName: "手机", expiresAt: "2026-12-25T09:00:00.000Z" };
+    await waitPoll();
+    check(q(".sync-settings").innerText.includes("手机 请求配对"), "待确认配对请求未显示");
+    set('.sync-settings input[aria-label="配对码"]', "12");
+    await clickEl(buttonByText(".sync-panel", "确认配对"));
+    await waitSync();
+    check(q(".sync-settings .settings-error")?.textContent.includes("6 位数字"), "非法配对码未提示");
+    set('.sync-settings input[aria-label="配对码"]', "246810");
+    await clickEl(buttonByText(".sync-panel", "确认配对"));
+    await waitSync();
+    check(!state.pendingPair, "确认配对后 pendingPair 未清空");
+    check(syncCalls.some(([cmd]) => cmd === "submit_pair_code"), "submit_pair_code 未调用");
+
+    // 发起方配对完成 + 对端信息出现（轮询驱动）
+    state.pair = {
+      role: "initiator", state: "paired", deviceName: "手机",
+      expiresAt: "2026-12-25T09:00:00.000Z",
+    };
+    state.peer = {
+      deviceId: "dev-peer", deviceName: "手机", lastAddr: "192.168.1.9:47821", lastSyncedAt: null,
+    };
+    state.discovered = [];
+    await waitPoll();
+    check(q(".sync-settings").innerText.includes("配对成功"), "配对成功状态未显示");
+    check(q(".sync-settings").innerText.includes("手机") && q(".sync-settings").innerText.includes("尚未同步"), "对端信息错误");
+
+    // 普通同步
+    await clickEl(buttonByText(".sync-settings", "立即同步"));
+    await waitSync(200);
+    check(hasOk("已合并 2 条，冲突 0 条"), "同步结果文案错误");
+    check(q(".sync-settings").innerText.includes("上次同步："), "同步后未显示上次同步时间");
+
+    // 大传输确认
+    bigNext = true;
+    await clickEl(buttonByText(".sync-settings", "立即同步"));
+    await waitSync(200);
+    check(q(".sync-confirm"), "大传输未出现确认条");
+    check(q(".sync-confirm").innerText.includes("130 条") && q(".sync-confirm").innerText.includes("2.0 MB"), "确认条传输量文案错误");
+    await clickEl(buttonByText(".sync-confirm", "开始同步"));
+    await waitSync(200);
+    const lastRun = [...syncCalls].reverse().find(([cmd]) => cmd === "run_sync");
+    check(lastRun && lastRun[1].confirmed === true, "确认后 run_sync 未带 confirmed=true");
+    check(hasOk("已合并 2 条"), "确认后同步结果错误");
+
+    // 冲突副本：出现、展开、设为当前后消失
+    window.__mock.nextConflict = true;
+    await clickEl(buttonByText(".sync-settings", "立即同步"));
+    await waitSync(200);
+    window.__mock.nextConflict = false;
+    check(q(".sync-conflicts") && q(".sync-conflicts").innerText.includes("冲突副本（1）"), "冲突副本区未显示");
+    check(q(".sync-conflict-content")?.textContent.includes("旧的一版正文"), "冲突副本内容错误");
+    check(!q(".sync-conflict-content")?.classList.contains("expanded"), "冲突内容默认不应展开");
+    await clickEl(buttonByText(".sync-conflict", "查看"));
+    check(q(".sync-conflict-content")?.classList.contains("expanded"), "查看未展开冲突内容");
+    await clickEl(buttonByText(".sync-conflict", "设为当前"));
+    await waitSync(200);
+    check(!q(".sync-conflicts"), "设为当前后冲突副本区未隐藏");
+    check(hasOk("已切回该版本"), "切回提示缺失");
+    check(syncCalls.some(([cmd, args]) => cmd === "resolve_conflict_copy" && args.action === "apply"), "resolve 未调用 apply");
+
+    // 停止查找
+    await clickEl(buttonByText(".sync-block", "停止查找"));
+    await waitSync();
+    check(buttonByText(".sync-block", "查找附近设备"), "停止后按钮未恢复查找附近设备");
+    // 离开设置页时自动停止监听
+    await clickEl(buttonByText(".sync-block", "查找附近设备"));
+    await waitSync();
+    await click('[title=今天]');
+    await sleep(250);
+    const stopCount = syncCalls.filter(([cmd]) => cmd === "stop_sync_listen").length;
+    check(stopCount >= 2, "离开设置页未调用 stop_sync_listen");
+
+    const content = q(".content");
+    check(content.scrollWidth <= content.clientWidth, "设置页横向溢出");
+  }
+
+  run().then(() => document.title = "PASS", error => {
+    document.title = `FAIL: ${error.message}`;
+    console.error(error);
+  });
+</script>
+</html>

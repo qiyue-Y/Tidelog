@@ -33,6 +33,12 @@ windows-sys = { version = "0.52", features = [
     "Win32_System_Memory",
 ] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+axum = "0.8"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync"] }
+mdns-sd = "0.23"
+argon2 = "0.5"
+chacha20poly1305 = "0.10"
+if-addrs = "0.16"
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

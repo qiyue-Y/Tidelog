@@ -43,7 +43,7 @@ fn entropy_blob() -> CRYPT_INTEGER_BLOB {
     }
 }
 
-unsafe fn dpapi_protect(plain: &[u8]) -> Result<Vec<u8>, AppError> {
+pub(crate) unsafe fn dpapi_protect(plain: &[u8]) -> Result<Vec<u8>, AppError> {
     let input = CRYPT_INTEGER_BLOB {
         cbData: plain.len() as u32,
         pbData: plain.as_ptr() as *mut u8,
@@ -75,7 +75,7 @@ unsafe fn dpapi_protect(plain: &[u8]) -> Result<Vec<u8>, AppError> {
     Ok(result)
 }
 
-unsafe fn dpapi_unprotect(wrapped: &[u8]) -> Result<Vec<u8>, AppError> {
+pub(crate) unsafe fn dpapi_unprotect(wrapped: &[u8]) -> Result<Vec<u8>, AppError> {
     let input = CRYPT_INTEGER_BLOB {
         cbData: wrapped.len() as u32,
         pbData: wrapped.as_ptr() as *mut u8,
