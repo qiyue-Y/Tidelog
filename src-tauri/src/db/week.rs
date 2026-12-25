@@ -197,7 +197,7 @@ impl Db {
                  JOIN threads th ON th.id = m.thread_id
                  JOIN entries e ON e.id = m.entry_id AND e.log_date = m.log_date
                  WHERE m.deleted_at IS NULL AND e.deleted_at IS NULL
-                   AND th.deleted_at IS NULL AND th.status = 'active'
+                   AND th.deleted_at IS NULL
                    AND m.log_date BETWEEN ?1 AND ?2
                  ORDER BY th.id, m.log_date, m.rowid",
             )?;
@@ -387,7 +387,7 @@ mod tests {
     }
 
     #[test]
-    fn week_excludes_deleted_mentions_entries_and_inactive_threads() {
+    fn week_excludes_deleted_mentions_entries_and_threads_but_keeps_archived_and_dormant() {
         let db = Db::open_in_memory().unwrap();
         for (i, name) in ["删除引用", "删除日记", "删除主题", "归档", "休眠"]
             .iter()
@@ -409,12 +409,10 @@ mod tests {
              UPDATE threads SET status = 'dormant' WHERE name = '休眠';",
             )
             .unwrap();
-        assert!(
-            db.get_week("2026-12-07", "2026-12-13")
-                .unwrap()
-                .threads
-                .is_empty()
-        );
+        let view = db.get_week("2026-12-07", "2026-12-13").unwrap();
+        let mut names: Vec<&str> = view.threads.iter().map(|t| t.name.as_str()).collect();
+        names.sort();
+        assert_eq!(names, vec!["休眠", "归档"]);
     }
 
     #[test]

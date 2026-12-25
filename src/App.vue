@@ -40,6 +40,7 @@ import { getStickyNote, openMainWindow, setStickyNote } from "./api/sticky";
 import DatePicker from "./components/DatePicker.vue";
 import MoodFace from "./components/MoodFace.vue";
 import WeekView from "./components/WeekView.vue";
+import ThreadsView from "./components/ThreadsView.vue";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { shiftDate } from "./lib/date";
 import {
@@ -93,7 +94,7 @@ type PlanDraft = { input: string; error: string; adding: boolean; failed: string
 const planDrafts = ref<Record<string, PlanDraft>>({});
 const planDraft = computed(() => planDrafts.value[dateKey.value]);
 let planRevision = 0;
-const view = ref<"today" | "week" | "settings">("today");
+const view = ref<"today" | "week" | "threads" | "settings">("today");
 const collapsed = ref(localStorage.getItem(SIDEBAR_KEY) === "1");
 const bodyEl = ref<HTMLElement | null>(null);
 const taskInputEl = ref<HTMLInputElement | null>(null);
@@ -690,7 +691,7 @@ function openWeekDate(date?: string) {
   else void switchDate();
 }
 
-async function openPage(target: "week" | "settings") {
+async function openPage(target: "week" | "threads" | "settings") {
   if (dateBusy.value) return;
   if (view.value === "today") {
     dateBusy.value = true;
@@ -1125,7 +1126,14 @@ onBeforeUnmount(() => {
             </svg>
             <span class="nav-text">本周</span>
           </button>
-          <button class="nav-item" type="button" disabled title="主题">
+          <button
+            class="nav-item"
+            type="button"
+            title="主题"
+            :aria-current="view === 'threads' ? 'page' : undefined"
+            :disabled="dateBusy"
+            @click="openPage('threads')"
+          >
             <svg viewBox="0 0 24 24">
               <path d="M10 13a5 5 0 0 0 7.5.5l2-2a5 5 0 0 0-7-7l-1.2 1.2" />
               <path d="M14 11a5 5 0 0 0-7.5-.5l-2 2a5 5 0 0 0 7 7l1.2-1.2" />
@@ -1417,6 +1425,12 @@ onBeforeUnmount(() => {
         </div>
 
         <WeekView v-if="view === 'week'" @open-date="openWeekDate" />
+
+        <ThreadsView
+          v-else-if="view === 'threads'"
+          @open-date="openWeekDate"
+          @open-week="openPage('week')"
+        />
 
         <div v-else-if="view === 'settings'" class="page settings-page">
           <div class="day-row">

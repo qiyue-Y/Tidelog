@@ -50,6 +50,7 @@
   --ok: #1a7f45;
   --ok-soft: color-mix(in srgb, var(--ok) 12%, transparent);
   --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.05), 0 12px 32px -28px rgba(0, 0, 0, 0.22);
+  --shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.12);
   --font-ui: "Segoe UI", "OPPO Sans 4.0", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Noto Sans SC", system-ui, sans-serif;
   --font-date: "OPPO Sans 4.0", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
   --font-display: "Urbanist", "OPPO Sans 4.0", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
@@ -86,6 +87,7 @@ html[data-theme="dark"] {
   --ok: #5fd08f;
   --ok-soft: color-mix(in srgb, var(--ok) 18%, transparent);
   --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.25), 0 12px 32px -28px rgba(0, 0, 0, 0.5);
+  --shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.5);
 }
 
 * {

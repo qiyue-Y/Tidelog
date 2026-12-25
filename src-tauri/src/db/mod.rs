@@ -133,6 +133,16 @@ fn migrate(conn: &mut Connection) -> Result<(), AppError> {
         tx.commit()?;
     }
 
+    if version < 3 {
+        let tx = conn.transaction()?;
+        tx.execute_batch(include_str!("../../migrations/0003_merge_logs.sql"))?;
+        tx.execute(
+            "INSERT OR REPLACE INTO meta (key, value) VALUES ('schemaVersion', '3')",
+            [],
+        )?;
+        tx.commit()?;
+    }
+
     conn.execute(
         "INSERT OR IGNORE INTO meta (key, value) VALUES ('seq', '0')",
         [],

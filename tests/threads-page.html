@@ -1,0 +1,334 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>主题页回归测试</title>
+<div id="app"></div>
+<script type="module">
+  // npm run dev 后在浏览器打开 /tests/threads-page.html。只使用内存数据。
+  if (window.__TAURI_INTERNALS__) throw Error("仅供普通浏览器测试");
+  const TODAY = "2026-12-25";
+  const threads = {
+    t1: { id: "t1", name: "毕设", kind: "event", status: "active" },
+    t2: { id: "t2", name: "论文", kind: "event", status: "active" },
+    t5: { id: "t5", name: "无提及", kind: "event", status: "active" },
+    t4: { id: "t4", name: "熬夜", kind: "issue", status: "active" },
+    t3: { id: "t3", name: "实习", kind: "event", status: "archived" },
+  };
+  let mentions = [
+    { id: "m1", threadId: "t1", entryId: "e1", logDate: "2026-12-22", taskId: "task1", quote: "写完了综述", source: "manual" },
+    { id: "m2", threadId: "t1", entryId: "e2", logDate: "2026-12-24", taskId: null, quote: "和导师讨论方向", source: "manual" },
+    { id: "m3", threadId: "t1", entryId: "e3", logDate: "2026-12-25", taskId: "task2", quote: "改论文第三章", source: "manual" },
+    { id: "m4", threadId: "t2", entryId: "e4", logDate: "2026-12-23", taskId: null, quote: "整理参考文献", source: "manual" },
+    { id: "m5", threadId: "t4", entryId: "e5", logDate: "2026-11-05", taskId: null, quote: "两点才睡", source: "manual" },
+    { id: "m6", threadId: "t3", entryId: "e6", logDate: "2026-11-20", taskId: null, quote: "投了简历", source: "manual" },
+  ];
+  const aliases = { t1: [], t2: [], t3: [], t4: [], t5: [] };
+  const mergeLogs = [];
+  const entries = {};
+  const plans = {};
+  let seq = 0;
+  let fail = "";
+  let failList = false;
+  window.__mock = { threads, aliases, mergeLogs, mentions };
+  window.__mockFail = "";
+
+  function error(code, message) { return { code, message }; }
+  function daysBetween(a, b) { return Math.round((Date.parse(a) - Date.parse(b)) / 86400000); }
+  function card(thread) {
+    const active = mentions.filter(m => m.threadId === thread.id);
+    const asc = active.map(m => m.logDate).sort();
+    const last = asc.length ? asc[asc.length - 1] : null;
+    const dates = [...new Set(asc)].reverse();
+    return {
+      id: thread.id, name: thread.name, kind: thread.kind, status: thread.status,
+      dormant: thread.status === "active" && last ? daysBetween(TODAY, last) > 30 : false,
+      mentionCount: active.length,
+      firstDate: asc.length ? asc[0] : null,
+      lastDate: last,
+      recentDates: dates.slice(0, 3),
+    };
+  }
+  function rank(t) { return t.status === "archived" ? 2 : t.dormant ? 1 : 0; }
+  function listThreads(args) {
+    if (failList) throw Error("模拟读取失败");
+    const filter = args.filter ?? "active";
+    const out = Object.values(threads).filter(t => !t.deletedAt && (filter === "all" || t.status === filter)).map(card);
+    out.sort((a, b) => rank(a) - rank(b) || (b.lastDate ?? "").localeCompare(a.lastDate ?? ""));
+    return structuredClone(out);
+  }
+  function detail(id) {
+    const t = threads[id];
+    if (!t || t.deletedAt) throw error("NOT_FOUND", "主题不存在");
+    const ms = mentions.filter(m => m.threadId === id)
+      .slice().sort((a, b) => a.logDate.localeCompare(b.logDate))
+      .map(m => ({ ...m, source: "manual" }));
+    const log = [...mergeLogs].reverse().find(l => l.targetId === id && !l.undone);
+    return structuredClone({
+      ...card(t), mentions: ms,
+      ...(log ? { merge: { mergeLogId: log.id, sourceNames: log.sources.map(s => s.name) } } : {}),
+    });
+  }
+
+  window.__TAURI_INTERNALS__ = {
+    metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },
+    transformCallback: () => 1,
+    async invoke(command, args = {}) {
+      if (command === fail || command === window.__mockFail) throw error("IO_ERROR", "模拟异常");
+      const { date } = args;
+      switch (command) {
+        case "get_settings": return { theme: "light", aiBaseUrl: "", aiModel: "" };
+        case "get_ai_key_status": return { configured: false };
+        case "get_sticky_note": return { enabled: false };
+        case "get_close_action": return "tray";
+        case "get_logical_date": return { date: TODAY, weekStart: "2026-12-21" };
+        case "get_entry": return entries[date] ?? null;
+        case "save_entry": return entries[date] = { ...args, id: date, tasks: [] };
+        case "get_plan": return [...(plans[date] ?? [])];
+        case "add_plan_item": return { id: `p${++seq}`, text: args.text, done: false, carried: false };
+        case "get_week": return {
+          weekStart: args.weekStart, weekEnd: "2026-12-27",
+          days: Array.from({ length: 7 }, (_, i) => ({
+            date: `2026-12-${21 + i}`, state: i >= 5 ? "future" : "rest",
+            entryId: null, mood: null, body: "", tasks: [],
+          })),
+          restCount: 5, threads: [], repeatedWords: [], ai: { summary: null },
+        };
+        case "list_threads": return listThreads(args);
+        case "get_thread": return detail(args.id);
+        case "rename_thread": {
+          const t = threads[args.id];
+          if (!t || t.deletedAt) throw error("NOT_FOUND", "主题不存在");
+          const name = args.name.trim();
+          if (!name || [...name].length > 40) throw error("VALIDATION_FAILED", "主题名称需为 1..=40 个字符");
+          if (t.name !== name) {
+            if (Object.values(threads).some(o => o.id !== t.id && !o.deletedAt && o.status === "active" && o.name === name)) {
+              throw error("VALIDATION_FAILED", "已有同名的主题");
+            }
+            if (!aliases[t.id].includes(t.name)) aliases[t.id].push(t.name);
+            t.name = name;
+          }
+          return card(t);
+        }
+        case "merge_threads": {
+          const target = threads[args.targetId];
+          if (!target || target.deletedAt) throw error("NOT_FOUND", "主题不存在");
+          if (target.status !== "active") throw error("VALIDATION_FAILED", "只能合并活跃的主题");
+          if (!args.sourceIds.length) throw error("VALIDATION_FAILED", "至少选择一个要合并的主题");
+          if (args.sourceIds.includes(args.targetId)) throw error("VALIDATION_FAILED", "不能把主题合并到自己");
+          if (new Set(args.sourceIds).size !== args.sourceIds.length) throw error("VALIDATION_FAILED", "来源主题重复");
+          const sources = args.sourceIds.map(id => {
+            const source = threads[id];
+            if (!source || source.deletedAt) throw error("NOT_FOUND", "主题不存在");
+            if (source.status !== "active") throw error("VALIDATION_FAILED", "只能合并活跃的主题");
+            return { id, name: source.name };
+          });
+          const log = { id: `merge-${++seq}`, targetId: target.id, sources, mentionFrom: {}, addedAliases: [], undone: false };
+          for (const m of mentions) {
+            if (args.sourceIds.includes(m.threadId)) { log.mentionFrom[m.id] = m.threadId; m.threadId = target.id; }
+          }
+          for (const source of sources) {
+            if (!aliases[target.id].includes(source.name)) { aliases[target.id].push(source.name); log.addedAliases.push(source.name); }
+            threads[source.id].deletedAt = TODAY;
+          }
+          mergeLogs.push(log);
+          return card(target);
+        }
+        case "undo_merge": {
+          const log = mergeLogs.find(l => l.id === args.mergeLogId);
+          if (!log) throw error("NOT_FOUND", "合并记录不存在");
+          if (log.undone) throw error("VALIDATION_FAILED", "合并记录已撤销");
+          for (const [mid, from] of Object.entries(log.mentionFrom)) {
+            const m = mentions.find(x => x.id === mid);
+            if (m) m.threadId = from;
+          }
+          for (const source of log.sources) delete threads[source.id].deletedAt;
+          aliases[log.targetId] = aliases[log.targetId].filter(a => !log.addedAliases.includes(a));
+          log.undone = true;
+          return card(threads[log.targetId]);
+        }
+        case "archive_thread": {
+          const t = threads[args.id];
+          if (!t || t.deletedAt) throw error("NOT_FOUND", "主题不存在");
+          if (t.kind !== "event") throw error("VALIDATION_FAILED", "仅事件类型主题可归档");
+          t.status = "archived";
+          return card(t);
+        }
+        case "unarchive_thread": {
+          const t = threads[args.id];
+          if (!t || t.deletedAt) throw error("NOT_FOUND", "主题不存在");
+          if (t.kind !== "event") throw error("VALIDATION_FAILED", "仅事件类型主题可取消归档");
+          t.status = "active";
+          return card(t);
+        }
+        default: return false;
+      }
+    },
+  };
+
+  const q = selector => document.querySelector(selector);
+  const all = selector => [...document.querySelectorAll(selector)];
+  const tick = () => new Promise(resolve => requestAnimationFrame(() => resolve()));
+  const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const click = async selector => { q(selector).click(); await tick(); };
+  const clickEl = async el => { el.click(); await tick(); };
+  function set(selector, text) {
+    const el = q(selector);
+    el.focus();
+    el.value = text;
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+  function check(ok, message) { if (!ok) throw Error(message); }
+  const rowByName = name => all(".thread-row").find(el => el.querySelector(".thread-name")?.textContent === name);
+  const buttonByText = (scope, text) => [...q(scope).querySelectorAll("button")].find(b => b.textContent.trim() === text);
+  const waitList = async () => { await sleep(80); };
+  const waitDetail = async () => { await sleep(80); };
+
+  async function run() {
+    await import("/src/main.ts");
+    await tick(); await sleep(150);
+
+    check(q('[title=主题]') && !q('[title=主题]').disabled, "侧栏主题入口未启用");
+    await click('[title=主题]');
+    await waitList();
+    check(q(".threads-page") && q(".threads-page h1").textContent === "主题", "主题页未渲染");
+    check(q('[title=主题]').getAttribute("aria-current") === "page", "侧栏主题未高亮");
+
+    // 活跃列表：非休眠按最近提及倒序，无提及排后，休眠置底
+    check(all(".thread-row").map(el => el.querySelector(".thread-name").textContent).join(",") === "毕设,论文,无提及,熬夜",
+      "活跃列表顺序或内容错误");
+    const first = rowByName("毕设");
+    check(first.innerText.includes("提及 3 次") && first.innerText.includes("首次 12 月 22 日") &&
+      first.innerText.includes("最近 12 月 25 日") && first.innerText.includes("12/25、12/24、12/22"),
+      "列表提及统计或最近日期错误");
+    check(rowByName("熬夜").innerText.includes("休眠"), "超过 30 天未提及未标休眠");
+    check(!rowByName("无提及").innerText.includes("休眠"), "无提及主题不应标休眠");
+
+    // 筛选与读取失败重试
+    await clickEl(buttonByText(".filter-seg", "已归档"));
+    await waitList();
+    check(all(".thread-row").length === 1 && rowByName("实习")?.innerText.includes("已归档"), "已归档筛选错误");
+    failList = true;
+    await clickEl(buttonByText(".filter-seg", "全部"));
+    await waitList();
+    check(q('.threads-page [role=alert]')?.innerText.includes("读取主题失败"), "列表读取失败未提示");
+    failList = false;
+    await clickEl(q('.threads-page [role=alert] button'));
+    await waitList();
+    check(all(".thread-row").map(el => el.querySelector(".thread-name").textContent).join(",") === "毕设,论文,无提及,熬夜,实习",
+      "全部筛选或重试后列表错误");
+    await clickEl(buttonByText(".filter-seg", "活跃"));
+    await waitList();
+
+    // 详情时间线正序 + 日期跳回今天页
+    await clickEl(rowByName("毕设"));
+    await waitDetail();
+    check(q(".thread-detail h2").textContent === "毕设", "详情标题错误");
+    check(all(".mention-list li").length === 3, "详情提及数量错误");
+    check(all(".mention-date").map(el => el.textContent.replace(/\s+/g, " ").trim()).join("|") ===
+      "12 月 22 日 · 周二|12 月 24 日 · 周四|12 月 25 日 · 周五", "详情时间线顺序错误");
+    check(all(".source-tag").map(el => el.textContent.trim()).join(",") === "任务,日记,任务", "提及来源标签错误");
+    await clickEl(all(".mention-date")[0]);
+    await tick(); await sleep(120);
+    check(q(".page h1")?.textContent.includes("12 月 22 日"), "点击提及日期未跳回当天");
+    await click('[title=主题]');
+    await waitList();
+    await clickEl(rowByName("毕设"));
+    await waitDetail();
+
+    // 改名：重名拒绝保留输入；成功改名并写旧名别名；改回
+    await clickEl(buttonByText(".detail-actions", "改名"));
+    await tick();
+    check(q(".rename-form input").value === "毕设", "改名输入框未预填");
+    set(".rename-form input", "论文");
+    await clickEl(buttonByText(".rename-form", "保存"));
+    await sleep(60);
+    check(q(".detail-head [role=alert]")?.innerText.includes("已有同名的主题"), "重名改名未提示");
+    check(q(".thread-detail h2").textContent === "毕设" && q(".rename-form input").value === "论文", "改名失败未保留输入或改动名称");
+    set(".rename-form input", "毕设论文");
+    await clickEl(buttonByText(".rename-form", "保存"));
+    await sleep(80);
+    check(q(".thread-detail h2").textContent === "毕设论文" && !q(".rename-form"), "改名成功后详情未刷新");
+    check(window.__mock.aliases.t1.includes("毕设"), "改名后旧名未进别名");
+    await clickEl(buttonByText(".detail-actions", "改名"));
+    await tick();
+    set(".rename-form input", "毕设");
+    await clickEl(buttonByText(".rename-form", "保存"));
+    await sleep(80);
+    check(q(".thread-detail h2").textContent === "毕设", "改回原名失败");
+
+    // 合并：空选拒绝、失败保留勾选、成功后提示与计数、撤销还原
+    await clickEl(buttonByText(".detail-actions", "合并"));
+    await tick();
+    const labels = all(".merge-options label");
+    check(labels.map(l => l.textContent.trim()).join(",") === "论文,无提及,熬夜", "可合并候选错误");
+    check(buttonByText(".merge-form", "合并").disabled, "未勾选时合并按钮未禁用");
+    const labelOf = name => all(".merge-options label").find(l => l.textContent.trim() === name);
+    labelOf("论文").click();
+    await tick();
+    labelOf("熬夜").click();
+    await tick();
+    check([...document.querySelectorAll(".merge-options input:checked")].length === 2, "勾选合并来源失败");
+    window.__mockFail = "merge_threads";
+    await clickEl(buttonByText(".merge-form", "合并"));
+    await sleep(60);
+    check(q(".detail-head [role=alert]")?.innerText.includes("合并失败"), "合并失败未提示");
+    check([...document.querySelectorAll(".merge-options input:checked")].length === 2, "合并失败未保留勾选");
+    window.__mockFail = "";
+    await clickEl(buttonByText(".merge-form", "合并"));
+    await sleep(100);
+    check(q(".merge-banner")?.innerText.includes("已合并 2 个主题（论文、熬夜）"), "合并提示条错误");
+    check(q(".detail-head .thread-meta").innerText.includes("提及 5 次"), "合并后提及次数未更新");
+    check(all(".mention-list li").length === 5, "合并后时间线数量错误");
+    check(window.__mock.aliases.t1.includes("论文") && window.__mock.aliases.t1.includes("熬夜"), "合并后来源名未进别名");
+    await clickEl(buttonByText(".merge-banner", "撤销"));
+    await sleep(100);
+    check(!q(".merge-banner"), "撤销后合并提示未消失");
+    check(q(".detail-head .thread-meta").innerText.includes("提及 3 次"), "撤销后提及次数未还原");
+    check(!window.__mock.aliases.t1.includes("论文") && !window.__mock.aliases.t1.includes("熬夜"), "撤销后别名未还原");
+    await click(".back-button");
+    await waitList();
+    check(all(".thread-row").map(el => el.querySelector(".thread-name").textContent).join(",") === "毕设,论文,无提及,熬夜",
+      "撤销合并后列表未还原");
+
+    // 归档：仅事件线；可取消归档
+    await clickEl(rowByName("毕设"));
+    await waitDetail();
+    await clickEl(buttonByText(".detail-actions", "归档"));
+    await sleep(100);
+    check(q(".thread-detail .archived-tag")?.textContent.includes("已归档"), "归档后详情未标已归档");
+    check(buttonByText(".detail-actions", "取消归档") && !buttonByText(".detail-actions", "合并"), "归档后按钮状态错误");
+    await click(".back-button");
+    await waitList();
+    check(!all(".thread-row").some(el => el.querySelector(".thread-name").textContent === "毕设"), "归档后仍在活跃列表");
+    await clickEl(buttonByText(".filter-seg", "已归档"));
+    await waitList();
+    check(all(".thread-row").map(el => el.querySelector(".thread-name").textContent).join(",") === "毕设,实习" ||
+      all(".thread-row").map(el => el.querySelector(".thread-name").textContent).join(",") === "实习,毕设",
+      "已归档列表未包含归档主题");
+    await clickEl(rowByName("毕设"));
+    await waitDetail();
+    await clickEl(buttonByText(".detail-actions", "取消归档"));
+    await sleep(100);
+    check(!q(".thread-detail .archived-tag") && buttonByText(".detail-actions", "归档"), "取消归档后详情状态错误");
+    await click(".back-button");
+    await waitList();
+    await clickEl(buttonByText(".filter-seg", "活跃"));
+    await waitList();
+    check(rowByName("毕设"), "取消归档后未回到活跃列表");
+
+    // 问题线不显示归档按钮
+    await clickEl(rowByName("熬夜"));
+    await waitDetail();
+    check(!buttonByText(".detail-actions", "归档") && !buttonByText(".detail-actions", "取消归档"), "问题线出现归档按钮");
+    check(q(".thread-detail .dormant-tag")?.textContent.includes("休眠"), "详情未标休眠");
+
+    const content = q(".content");
+    check(content.scrollWidth <= content.clientWidth, "主题页横向溢出");
+  }
+
+  run().then(() => document.title = "PASS", error => {
+    document.title = `FAIL: ${error.message}`;
+    console.error(error);
+  });
+</script>
+</html>

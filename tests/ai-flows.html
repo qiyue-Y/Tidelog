@@ -169,34 +169,12 @@
     check(q('.body').getAttribute('contenteditable') === 'true', '取消后未恢复编辑');
     check(q('.body').innerText === '改完综述，跑通脚本', '候选态改坏了正文');
 
-    // 周页：生成 → 编辑 → 重生成并列 → 手动 → 切版本
+    // 周页：不再显示「本周做了什么」整块；本周事项每条带所属日期
     await click('[title=本周]');
     await sleep(120);
-    check(q('.week-summary .summary-empty'), '无摘要时未显示空态');
-    await click('.week-summary .summary-empty .primary');
-    await sleep(120);
-    check(q('.summary-did li').textContent.includes('改完综述'), '生成后未显示摘要');
-    await click('.week-summary .summary-actions .ghost');
-    set('.summary-editor textarea', '改完综述。\n跑通脚本。');
-    await tick();
-    await click('.summary-editor .primary');
-    await sleep(120);
-    check(q('.summary-tag')?.textContent.includes('已编辑'), '编辑后未标已编辑');
-    check(all('.summary-did li').length === 2, '编辑后条数错误');
-    await click('.week-summary .summary-body .summary-actions .primary');
-    await sleep(120);
-    check(all('.summary-meta select option').length === 2, '编辑后重生成未并列新版');
-    await click('.week-summary .summary-body .summary-actions .ghost:nth-child(3)');
-    set('.summary-editor textarea', '手动一句');
-    await tick();
-    await click('.summary-editor .primary');
-    await sleep(120);
-    check(all('.summary-meta select option').length === 3, '手动填写未新增版本');
-    const select = q('.summary-meta select');
-    select.value = all('.summary-meta select option')[2].value;
-    select.dispatchEvent(new Event('change', { bubbles: true }));
-    await tick(); await sleep(80);
-    check(q('.summary-did li').textContent.includes('改完综述。'), '切换旧版本内容错误');
+    check(!q('.week-summary') && !/本周做了什么/.test(q('.week-page').textContent), '周页仍显示本周做了什么');
+    check(all('.week-page h2').some(el => el.textContent.trim() === '本周事项') &&
+      q('.task-day .task-date')?.textContent === '12-15', '本周事项未更名或缺少日期');
     check(q('.content').scrollWidth <= q('.content').clientWidth, '周页横向溢出');
   }
   run().then(() => document.title = "PASS", error => {

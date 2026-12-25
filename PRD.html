@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Tidelog 产品需求文档 v0.18</title>
+<title>Tidelog 产品需求文档 v0.21</title>
 <style>
 :root{
   --paper:#FBFAF8;
@@ -140,13 +140,13 @@ textarea:focus,input:focus,button:focus-visible{outline:2px solid var(--accent);
 
 <main>
 <header>
-  <div class="kicker">Product Requirements · v0.18</div>
+  <div class="kicker">Product Requirements · v0.21</div>
   <h1>Tidelog</h1>
   <p class="lede">个人日记与复盘应用。日记照常自由地写，复盘只做短的评述；两者并行，互不吞并。每周一次压缩，每一条反复出现的问题沿时间累积成一条线。</p>
   <div class="meta">
     <span><b>使用者</b> 作者本人（单用户）</span>
     <span><b>平台</b> Windows 桌面（Android 推迟）</span>
-    <span><b>日期</b> 2026-11-04 · 修订 2026-12-15</span>
+    <span><b>日期</b> 2026-11-04 · 修订 2026-12-25</span>
     <span><b>状态</b> 已确认</span>
   </div>
 </header>
@@ -413,7 +413,7 @@ textarea:focus,input:focus,button:focus-visible{outline:2px solid var(--accent);
 
 <p><strong>本轮状态（M3，2026-12-19 阅读优先改版）。</strong>周复盘可翻看任意历史周（未来周不可进入，当前周标「本周尚未结束」并只统计到逻辑今天）。页面按实际内容呈现：周心情可定位当天；任务按日期排列并在任务旁直接选择主题；主题、高频词与每日记录仅在有内容时显示；点击主题可展开关联任务和非任务类日记片段；正文默认预览并逐日展开，可选中片段挂到主题。空周只显示「这周还没有记录」与「去写今天」入口。AI 摘要仍留待 M4，接入前不显示开发占位文案。<span class="tag">v0.18</span></p>
 
-<p><strong>阅读结构。</strong>周导航下按单列呈现心情概览、任务、主题、高频词和每日记录。模块按本周实际数据显隐；无数据时不渲染空卡，休息日不生成空白日记卡。</p>
+<p><strong>阅读结构。</strong>周导航下按单列呈现心情概览、本周事项、主题、高频词和每日记录；心情概览位于最上方。模块按本周实际数据显隐；无数据时不渲染空卡，休息日不生成空白日记卡。</p>
 
 <table>
   <thead><tr><th style="width:24%">内容</th><th>呈现方式</th><th>规则</th></tr></thead>
@@ -429,8 +429,8 @@ textarea:focus,input:focus,button:focus-visible{outline:2px solid var(--accent);
       <td>不补默认心情；未来日期禁用。点非未来日期进入今天页并定位该日。</td>
     </tr>
     <tr>
-      <td>本周任务</td>
-      <td>按日期分组；每项旁显示主题选择器</td>
+      <td>本周事项</td>
+      <td>按日期分组；每条前显示所属日期（如 12-22）；每项旁显示主题选择器</td>
       <td>选择主题或「暂不分类」后立即保存；新建主题按需展开输入名称及事件/问题类型。</td>
     </tr>
     <tr>
@@ -439,8 +439,8 @@ textarea:focus,input:focus,button:focus-visible{outline:2px solid var(--accent);
     </tr>
     <tr>
       <td>每日记录</td>
-      <td>按日期显示心情、正文预览与任务</td>
-      <td>正文默认三行并逐日展开；正文片段仍可挂到主题，stale 任务仍标「原文已修改」。</td>
+      <td>按日期显示心情与正文预览</td>
+      <td>正文默认三行并逐日展开；只保留原始文字，不重复列出任务条目；正文片段仍可挂到主题。</td>
     </tr>
   </tbody>
 </table>
@@ -463,7 +463,7 @@ textarea:focus,input:focus,button:focus-visible{outline:2px solid var(--accent);
 <ul>
   <li>本周只有休息日：生成一条如实描述，不编造内容。</li>
   <li>AI 不可用：只有 ① 空缺并提示「可手动填写」；③ 由本地分词计算，② 与 ④ 由本地数据渲染，三块照常。<span class="tag">v0.2</span></li>
-  <li>周中打开：显示截至当前的部分摘要，标注「本周尚未结束」。</li>
+  <li>周中打开：标注「本周尚未结束」；周页当前不展示「本周做了什么」摘要块（v0.21）。</li>
 </ul>
 
 <h3>FR-05 主题线 <span class="id">P0</span></h3>
@@ -489,10 +489,12 @@ textarea:focus,input:focus,button:focus-visible{outline:2px solid var(--accent);
 
 <p><strong>合并与归档。</strong></p>
 <ul>
-  <li>AI 可以提议「A 与 B 可能是同一条」，由使用者确认后合并。合并后保留可拆分的记录，允许撤销。</li>
-  <li>事件线由使用者手动标记结束并归档。</li>
-  <li>问题线不自动归档，只按「最近 30 天无提及」降为休眠显示。</li>
+  <li>AI 可以提议「A 与 B 可能是同一条」，由使用者确认后合并。合并后保留可拆分的记录，允许撤销。（手动合并与撤销由 M5 主题页提供；AI 合并提议留后续）</li>
+  <li>事件线由使用者手动标记结束并归档；归档可在主题页取消。问题线不归档，只按「最近 30 天无提及」降为休眠显示。</li>
+  <li>归档与休眠不抹掉历史：历史周复盘仍显示该主题当周的提及与统计。<span class="tag">v0.19</span></li>
 </ul>
+
+<p><strong>主题页（M5 第一部分）。</strong>侧栏「主题」提供独立页面：默认列出活跃主题，可切已归档 / 全部；每条显示类型（事件 / 问题）、提及次数、首次与最近提及日、最近三次提及日，超过 30 天无提及标「休眠」并排到活跃主题之后（只用逻辑日期判断，不写休眠状态，不自动归档）。点开主题查看按时间正序的全部提及（日期、任务 / 日记来源、文本），点日期可跳回当天。支持改名（旧名保留为别名）、合并（目标详情里勾选一个或多个其他活跃主题，可撤销，撤销入口在被合并到的主题详情顶部）与归档 / 取消归档（仅事件线）。本轮不做 AI 合并提议、删除主题、月度与年度复盘。<span class="tag">v0.19</span></p>
 
 <div class="warn"><p><strong>线的数量必须有人管。</strong>一年下来可能出现上百条线，年度页会变成没人读的清单。因此合并、归档是必需功能，不是可选项。判断标准：如果一条线连续三个月没有新内容、也无法合并，就提示使用者归档或删除。</p></div>
 
@@ -711,6 +713,27 @@ textarea:focus,input:focus,button:focus-visible{outline:2px solid var(--accent);
 <table>
   <thead><tr><th style="width:10%">版本</th><th style="width:16%">日期</th><th>变更</th></tr></thead>
   <tbody>
+    <tr>
+      <td>v0.21</td>
+      <td>2026-12-25</td>
+      <td>
+        周复盘页去掉「本周做了什么」整块（后端摘要命令与数据保留，界面暂不展示）；「本周任务」更名为「本周事项」，每条事项前显示所属日期（如 12-22）。
+      </td>
+    </tr>
+    <tr>
+      <td>v0.20</td>
+      <td>2026-12-25</td>
+      <td>
+        周复盘界面微调：心情概览移到「本周做了什么」上方；删除摘要区「统计截至逻辑今天」小字，增大区块与每日记录卡片间距；每日记录只保留正文与心情，不再重复显示任务；任务旁「添加主题」改为自绘主题化下拉菜单（明暗主题统一、支持键盘操作），不再使用原生 select。
+      </td>
+    </tr>
+    <tr>
+      <td>v0.19</td>
+      <td>2026-12-25</td>
+      <td>
+        M5 主题页：独立「主题」页提供生命周期列表与详情、改名（旧名留别名）、手动合并与撤销、事件线归档/取消归档；超 30 天无提及标休眠且仅影响排序。对齐：仅事件线可归档且可取消；问题线只休眠不归档；归档与休眠不抹掉历史周复盘提及；撤销合并入口在目标主题详情顶部；本轮不做 AI 合并提议与月度/年度复盘。
+      </td>
+    </tr>
     <tr>
       <td>v0.18</td>
       <td>2026-12-19</td>

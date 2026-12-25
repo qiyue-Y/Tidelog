@@ -5,6 +5,12 @@
 
 ## 当前阶段
 
+2026-12-25（周页再调）：周复盘去掉「本周做了什么」整块（前端移除周摘要 UI 与相关状态，`generate_week` 等 Rust 命令、API、`get_week.ai` 保留）；「本周任务」文案改为「本周事项」，每条事项前显示所属日期（MM-DD，如 12-22，数据来自 `task.date`）；`check:web`、三套浏览器回归 PASS，1000×600/1280×880 截图核对无溢出。未做真实 Tauri 窗口与人工验收。
+
+2026-12-25（周页界面微调）：周复盘「心情概览」移到「本周做了什么」上方并去掉分割线；删除摘要区「统计截至逻辑今天」小字；页面区块间距 20→28px、每日记录卡片间距 12→16px、摘要卡内间距 10→12px；每日记录只保留正文与心情（仅任务日不再生成每日记录卡，任务与 stale 提示只在「本周任务」显示）；新增 `src/components/SelectMenu.vue` 自绘下拉，替换周页全部原生 `<select>`（任务「添加主题」、周摘要版本、新建主题类型），使用 `--card` / `--line` / `--accent` / 新增 `--shadow-pop` token，支持方向键、Home/End、Enter、Esc、点击外部关闭；`check:web`、`/tests/frontend-polish.html`、`/tests/ai-flows.html`、`/tests/threads-page.html` PASS；1280×880、1000×600 明暗截图核对无横向溢出。同日审查员复核摘要卡后补：`.summary-body` / `.summary-empty` / `.summary-editor` 改纵向 flex、间距 12px（修复列表紧贴按钮）；`.summary-tag` / `.summary-note` 13px→15px 基线；多版本时不再重复显示「已编辑」徽标；摘要操作按钮统一 100×36 并在卡片内右对齐。浏览器实测单版本摘要卡列表与按钮间距 12px、三套回归 PASS。PRD v0.20、SPEC-003 v0.5、SPEC-006 v0.3 已同步。未做真实 Tauri 窗口与人工验收；该补丁未重新编译 exe。
+
+2026-12-25：**M5 第一部分「主题」页已完成（SPEC-007），待人工验收与真实窗口验证。** 侧栏「主题」启用；活跃/已归档/全部筛选；列表展示类型、提及次数、首次/最近提及日与最近三次日期，超 30 天无提及（逻辑日）标「休眠」置底（派生值，不写 `status='dormant'`）；详情按时间正序列全部提及、点日期跳回当天；改名（旧名进 `thread_aliases`）；合并（仅活跃主题：提及与任务归属迁移、来源软删除、来源名进别名）与撤销（目标详情顶部提示，完整还原）；仅事件线可归档/取消归档；`get_week` 不再按主题状态过滤，归档/休眠主题的当周提及保留；新增迁移 `0003_merge_logs.sql` 与命令 `get_thread` / `rename_thread` / `merge_threads` / `undo_merge` / `archive_thread` / `unarchive_thread`，报错文案统一「主题」。`check:rs` 78 项、`check:web` 45 项全绿；浏览器 `/tests/threads-page.html`、`/tests/frontend-polish.html`、`/tests/ai-flows.html` 均 PASS；1000×600 明暗截图核对主题列表与详情无溢出。未做真实 Tauri 窗口与人工验收。同日另改：周摘要单版本时隐藏版本号与版本选择器（多版本才出现选择器，选项显示「第 n 版」）；周复盘页全部 `<select>` 补主题化外观（`appearance:none` + `currentColor` 箭头 + `option` 主题色）。
+
 2026-12-21：**M4 AI 已实现（SPEC-005 v0.3 / SPEC-006 v0.2），待人工验收与真实密钥联调。** 密钥改为 A2 本机加密文件（用户决定不走 Windows 凭据管理器）：随机 master key 用 Windows DPAPI 包裹写 `ai_key.key`，API key 用 AES-256-GCM 加密写 `ai_key.dat`（`aes-gcm` / `getrandom` / `windows-sys` 替换 `keyring`）。新增 `extract_tasks` / `generate_week` / `update_summary` / `save_manual_summary` / `get_summary` / `list_summaries` 与 `set_ai_key` / `get_ai_key_status` / `test_ai_connection` / `list_ai_models`，`get_week` 增 `ai` 块；今天页「提取任务」候选高亮+收下/忽略/取消，周页「本周做了什么」区含生成/编辑/手动填写/版本切换/降级；设置页新增「AI」卡，地址/模型/密钥填入即保存（无保存/清除按钮与保存行），卡头「测试」按钮（成功绿色胶囊），模型右侧白底下载图标按钮拉取 `/models` 下拉；侧栏顶部加 logo + TideLog 品牌名。`check:rs` 72 项、`check:web` 40 项通过；浏览器 `/tests/frontend-polish.html` 与 `/tests/ai-flows.html` 均 PASS，1000×600 浅色截图核对周摘要与设置 AI 卡、暗色 DOM 核对无溢出。未做真实 AI 调用（无密钥）、桌面真窗口。2026-12-22：周复盘页周日期标题 h1 对齐今天页大日期规格（34px/1.1/-0.03em → 38px/1.08/-0.035em + nowrap）；浏览器 1000×600 实测两页日期计算样式一致、本周与上一周标题一行不溢出。
 
 2026-12-20：**用户人工验收 M3 周复盘界面（阅读优先改版，SPEC-003 v0.3 / PRD v0.18）通过。**安装版验收（MSI/NSIS、`--hidden` 自启动）改为**功能彻底稳定之后再统一做**。下一步进入 M4 AI（任务提取、周摘要、手动填摘要、密钥加密存本地、黑名单词整条丢弃）。
@@ -77,8 +83,9 @@
 
 1. 现有功能（第 3 轮、任务便签、托盘与自启动、计划继承）与 M2 任务条目/今天页布局已于 2026-12-15 人工验收通过；M3 周复盘本地块（含阅读优先改版）已于 2026-12-20 人工验收通过。
 2. 底部不加独立模块（用户 2026-12-15 决定）：记忆与 AI 内容放入后续需求实现里（如 M4 AI 任务提取与周摘要等）。
-3. M4 已实现（2026-12-21，SPEC-005 v0.2 / SPEC-006 v0.2）：AI 任务提取（`extract_tasks` + 今天页「提取任务」候选/收下/忽略/取消/`accept_task`）、周摘要（`generate_week` / `update_summary` / `save_manual_summary` / `get_summary` / `list_summaries`，周页「本周做了什么」区含版本切换与手动填写）、AI 配置与密钥（A2：DPAPI 包 master key + AES-256-GCM 密文文件 `ai_key.key` / `ai_key.dat`，不走 Windows 凭据管理器）、黑名单词整条丢弃。待人工验收与真实密钥联调；其后 M5 线的改名/合并/归档、M6 导出与每日快照。
-4. 安装版验收（MSI/NSIS、`--hidden` 启动）等功能彻底稳定之后再统一做（用户 2026-12-20 决定）。
+3. M4 已实现（2026-12-21，SPEC-005 v0.2 / SPEC-006 v0.2）：AI 任务提取（`extract_tasks` + 今天页「提取任务」候选/收下/忽略/取消/`accept_task`）、周摘要（`generate_week` / `update_summary` / `save_manual_summary` / `get_summary` / `list_summaries`，周页「本周做了什么」区含版本切换与手动填写）、AI 配置与密钥（A2：DPAPI 包 master key + AES-256-GCM 密文文件 `ai_key.key` / `ai_key.dat`，不走 Windows 凭据管理器）、黑名单词整条丢弃。待人工验收与真实密钥联调。
+4. M5 第一部分「主题」页已实现（2026-12-25，SPEC-007 v0.1，用户对齐：仅事件线可归档且可取消、历史周复盘保留归档/休眠提及、撤销合并在目标详情顶部、本轮只做主题页）；待人工验收与真实窗口验证。下一轮：M5 剩余月度/年度复盘、M6 导出与每日快照。
+5. 安装版验收（MSI/NSIS、`--hidden` 启动）等功能彻底稳定之后再统一做（用户 2026-12-20 决定）。
 
 当前环境重启用（Git Bash）：
 ```
@@ -96,7 +103,8 @@ WEBVIEW2_USER_DATA_FOLDER="$PWD/.tmp/webview2-run" TIDELOG_DATA_DIR="$PWD/.tmp/d
 | 补写未覆盖项 | 日期导航已 CDP 验证；原生日期选择器的弹出层没有点开过，只验证了 input 的 `max` 和前后一天 |
 | 凌晨提示未实测 | 0:00–4:00 的提示没有改系统时钟做真实时间验证；代码里按本地小时 `< 4` 显示。关窗保存失败路径也未模拟（需要故意让数据库写入失败） |
 | D 的红黄绿标题栏未做 | 第 1 轮保留 Tauri 原生标题栏 + 应用内顶栏；自绘标题栏需要额外窗口权限，后续再评估 |
-| 线/设置页未做 | 侧栏「主题」仍禁用（线的改名/合并/归档留 M5）；设置页外观/启动与托盘/AI 地址模型密钥已做，日边界与设备名留后续 |
+| 线/设置页未做 | 侧栏「主题」已于 2026-12-25 启用（主题页）；设置页外观/启动与托盘/AI 地址模型密钥已做，日边界与设备名留后续。月度/年度复盘仍待后续轮次 |
+| 主题页未真机验收 | M5 主题页只做了浏览器 mock、1000×600 明暗截图与 `check:rs` / `check:web`；未在 Tauri 真实窗口/隔离库验收，人工视觉验收待做 |
 | 周复盘 AI 真实调用未联调 | M4 已实现周摘要全链路与手动填写；`propose_links` / 线合并提议未做；真实 AI 调用需用户提供 `baseUrl` / `model` / 密钥后人工联调 |
 | 任务条目 AI 真实调用未联调 | M4 已实现 `extract_tasks` 与今天页「提取任务」候选态（收下/忽略/取消）；真实 AI 调用未联调；`stale` 在测试中验证 |
 | mock 测试范围 | 前端用 `vi.mock` 测 `src/api/entries.ts` 与 `settings.ts` 的命令名和参数；完整 Tauri `mockIPC` 未加；entries 与 settings 已在 WebView2 CDP 端到端验，`list_entries` / `delete_entry` 仍只有单测 |

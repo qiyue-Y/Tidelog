@@ -3,9 +3,9 @@
 | 项 | 值 |
 |---|---|
 | 状态 | 已确认 |
-| 版本 | 0.22 |
-| 日期 | 2026-12-15 |
-| 关联 | `PRD.html` v0.16 |
+| 版本 | 0.23 |
+| 日期 | 2026-12-25 |
+| 关联 | `PRD.html` v0.21 |
 | 覆盖范围 | Windows 桌面端 P0 详细到可直接实现；月/年复盘只定契约；Android 与多端同步暂不实现 |
 | 平台 | Windows 桌面（Tauri 2） |
 
@@ -159,6 +159,15 @@ CREATE TABLE thread_aliases (
   alias           TEXT NOT NULL,
   created_at      TEXT NOT NULL,
   PRIMARY KEY (thread_id, alias)
+);
+
+-- 主题合并记录（0003_merge_logs；用于撤销合并，payload 为 JSON 映射）
+CREATE TABLE merge_logs (
+  id               TEXT PRIMARY KEY,
+  target_thread_id TEXT NOT NULL REFERENCES threads(id),
+  payload          TEXT NOT NULL,
+  created_at       TEXT NOT NULL,
+  undone_at        TEXT
 );
 
 -- 日记录：一天一条
@@ -352,9 +361,12 @@ M2 状态（2026-12-15）：已实现 `create_manual_task`、`delete_task`（软
 | `merge_threads` | `targetId, sourceIds[]` | `Thread` | 提及全部迁移到 target，可撤销 |
 | `undo_merge` | `mergeLogId` | `Thread` | 撤销合并 |
 | `archive_thread` | `id` | `Thread` | 仅事件线可归档 |
+| `unarchive_thread` | `id` | `Thread` | 仅事件线可取消归档（0003 后补充） |
 | `add_mention` | `threadId, entryId, quote` | `ThreadMention` | 周复盘原文块里选中片段挂线（「思考」上线入口）；`quote` 为选区文本，服务端在正文定位校验 |
 
 M3 状态（2026-12-15，详见 `SPEC-003`）：已实现 `list_threads` / `create_thread` / `assign_task_thread` / `add_mention`。`assign_task_thread` 同步写 `thread_mentions`（`task_id` = 任务 id、`quote` = 任务文本）；换线/不归类/删除任务会软删除旧提及；`add_mention` 校验选区在正文中并幂等；线的首末提及日与次数全部从 `thread_mentions` 派生。改名、合并、归档仍留 M5。
+
+M5 状态（2026-12-25，详见 `SPEC-007`）：已实现 `get_thread` / `rename_thread` / `merge_threads` / `undo_merge` / `archive_thread` / `unarchive_thread`；`list_threads` 返回派生字段 `dormant` / `mentionCount` / `firstDate` / `lastDate` / `recentDates` 并按活跃非休眠→休眠→已归档排序；休眠按逻辑今天派生（超过 30 天，不写 `status='dormant'`）；合并记录存 `merge_logs`（迁移 `0003_merge_logs.sql`），撤销时还原提及/任务归属与来源主题；`get_week` 取消 `status='active'` 过滤，归档/休眠主题的历史提及仍保留在周复盘。事务内改动的行仍更新 `version_id` / `base_version_id` / `updated_at` / `origin_device` / `seq`。
 
 ### 4.4 周期摘要
 
@@ -791,6 +803,7 @@ S-1、S-4 已在 v0.2 拍板（见上表）。以下三项来自 PRD 的待定�
 
 | 版本 | 日期 | 变更 |
 |---|---|---|
+| 0.23 | 2026-12-25 | M5 主题页（详见 SPEC-007）：新增迁移 `0003_merge_logs.sql`；`list_threads` 增加 `dormant` / `mentionCount` / `firstDate` / `lastDate` / `recentDates` 派生与排序；新增 `get_thread` / `rename_thread` / `merge_threads` / `undo_merge` / `archive_thread` / `unarchive_thread`（SPEC-001 §4.3 的 `unarchive_thread` 为 0003 后补充）；`get_week` 保留归档/休眠主题当周提及（修改 SPEC-003 旧约定）；报错文案统一用「主题」而非「线」。`check:rs` 78、`check:web` 45 通过；浏览器 `/tests/threads-page.html`、`/tests/frontend-polish.html`、`/tests/ai-flows.html` PASS。 |
 | 0.22 | 2026-12-15 | M3 周复盘本地块落地（详见 SPEC-003）：新增 `domain/word_freq.rs`（jieba-rs、`n*`/`v*` + 停用词 + ≥3 次/≥2 字/前 5）、`db/threads.rs`、`db/week.rs` 与 `commands/threads.rs`、`commands/week.rs`，注册 `get_week` / `list_threads` / `create_thread` / `assign_task_thread` / `add_mention`；删任务同步软删除任务提及；`Cargo.toml` 新增 `jieba-rs = "0.12"`。前端 `src/api/week.ts`、`threads.ts`、`components/WeekView.vue`，侧栏「本周」启用。`get_week` 本地结构改为 `weekStart/weekEnd/days/restCount/threads/repeatedWords`（去掉 `unrecordedCount`，`DaySlot.state` 含 `future`）。`check:rs` 58、`check:web` 36 测试通过；WebView2 CDP 实测新建线、归线/改线/不归类、原文挂线、翻周、空态、刷新持久化、1000×600 无溢出、明暗截图。 |
 | 0.21 | 2026-12-15 | 今天页布局调整：心情五档从正文卡头部移到日期行右侧（与日期同一行），移除心情选择器的底衬背景；取消独立任务卡，任务列表与添加输入并入正文卡、置于正文内容下方并用 1px 分割线隔开（无任务时添加行不画额外上边线）。`check:web` 31 测试与构建通过；WebView2 实测心情与日期同行靠右、无背景，任务在正文卡内顺序为正文→分割线→任务列表→添加行，1000×600 今天与补写日无重叠、无横向溢出；截图 `.screenshots/r6-{light,dark,1000,light-empty}.png`。 |
 | 0.20 | 2026-12-15 | 取消「将选中文字建为任务」的选区入口（frontend 移除选区监听、按钮与 `acceptTask` 封装；Rust `accept_task` 保留给 M4）。取消「工作日 / 休息日」手动开关：`save_entry` 不再接收 `isRest`，`EntryWithTasks.isRest` 与 `EntryBrief.isRest` 改为按「正文 `trim` 为空且无未删除任务条目」派生，旧 `entries.is_rest` 列保留不读不写；PRD FR-03 日状态收敛为休息（自动）/ 已记录 / 仅任务。`check:rs` 44、`check:web` 31 测试通过；WebView2 实测按钮与开关已消失、正文/空正文/仅任务/删除任务后的 `isRest` 派生与 `list_entries` 一致。 |

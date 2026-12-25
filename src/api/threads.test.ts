@@ -6,10 +6,17 @@ import { invoke } from "@tauri-apps/api/core";
 import type { TaskView } from "./entries";
 import {
   addMention,
+  archiveThread,
   assignTaskThread,
   createThread,
+  getThread,
   listThreads,
+  mergeThreads,
+  renameThread,
+  unarchiveThread,
+  undoMerge,
   type ThreadCard,
+  type ThreadDetail,
   type ThreadMention,
 } from "./threads";
 
@@ -24,6 +31,10 @@ const thread: ThreadCard = {
   name: "毕设",
   kind: "event",
   status: "active",
+  dormant: false,
+  mentionCount: 1,
+  firstDate: "2026-12-08",
+  lastDate: "2026-12-08",
   recentDates: ["2026-12-08"],
 };
 
@@ -45,6 +56,12 @@ const mention: ThreadMention = {
   source: "manual",
 };
 
+const detail: ThreadDetail = {
+  ...thread,
+  mentions: [mention],
+  merge: { mergeLogId: "merge-1", sourceNames: ["论文"] },
+};
+
 describe("threads api", () => {
   it("lists threads with the requested filter", async () => {
     invokeMock.mockResolvedValue([thread]);
@@ -59,6 +76,13 @@ describe("threads api", () => {
     });
   });
 
+  it("passes id to get_thread", async () => {
+    invokeMock.mockResolvedValue(detail);
+
+    await expect(getThread("th-1")).resolves.toEqual(detail);
+    expect(invokeMock).toHaveBeenCalledWith("get_thread", { id: "th-1" });
+  });
+
   it("passes name and kind to create_thread", async () => {
     invokeMock.mockResolvedValue(thread);
 
@@ -66,6 +90,50 @@ describe("threads api", () => {
     expect(invokeMock).toHaveBeenCalledWith("create_thread", {
       name: "毕设",
       kind: "event",
+    });
+  });
+
+  it("passes id and name to rename_thread", async () => {
+    invokeMock.mockResolvedValue(thread);
+
+    await expect(renameThread("th-1", "毕设论文")).resolves.toEqual(thread);
+    expect(invokeMock).toHaveBeenCalledWith("rename_thread", {
+      id: "th-1",
+      name: "毕设论文",
+    });
+  });
+
+  it("passes targetId and sourceIds to merge_threads", async () => {
+    invokeMock.mockResolvedValue(thread);
+
+    await expect(mergeThreads("th-1", ["th-2", "th-3"])).resolves.toEqual(
+      thread,
+    );
+    expect(invokeMock).toHaveBeenCalledWith("merge_threads", {
+      targetId: "th-1",
+      sourceIds: ["th-2", "th-3"],
+    });
+  });
+
+  it("passes mergeLogId to undo_merge", async () => {
+    invokeMock.mockResolvedValue(thread);
+
+    await expect(undoMerge("merge-1")).resolves.toEqual(thread);
+    expect(invokeMock).toHaveBeenCalledWith("undo_merge", {
+      mergeLogId: "merge-1",
+    });
+  });
+
+  it("passes id to archive_thread and unarchive_thread", async () => {
+    invokeMock.mockResolvedValue(thread);
+
+    await expect(archiveThread("th-1")).resolves.toEqual(thread);
+    await expect(unarchiveThread("th-1")).resolves.toEqual(thread);
+    expect(invokeMock).toHaveBeenNthCalledWith(1, "archive_thread", {
+      id: "th-1",
+    });
+    expect(invokeMock).toHaveBeenNthCalledWith(2, "unarchive_thread", {
+      id: "th-1",
     });
   });
 
