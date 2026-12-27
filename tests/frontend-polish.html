@@ -183,7 +183,7 @@
     await click(week);
     check(all('.week-moods button').length === 7 && all('.week-moods button:disabled').length === 5 &&
       all('.week-moods svg').length === 1 && q('.week-moods button').ariaLabel.includes('很好'), '心情档位或未来日期不符');
-    check(all('.origin-day').length === 1 && !q('.task-day, .week-threads, .words, .origin-body'), '仅心情显隐错误');
+    check(!q('.origin-day, .origin-body, .task-day, .week-threads, .words, .week-origin') && q('.week-moods svg'), '仅心情显隐错误');
     fail = 'get_entry';
     await click('.week-moods button');
     check(q('.load-error') && q('h1').innerText.includes('15'), '周内切日失败后未保留原日');
@@ -228,13 +228,11 @@
     Object.assign(days[0], { tasks: [], state: 'recorded', body: '实验开始\n记录参数\n对照结果\n复核数据' });
     Object.assign(days[1], { entryId: today, state: 'recorded', body: '开发周视图\n导航\n主题\n交互测试' });
     await back(); await tick(); await tick();
-    check(!q('.task-day, .words') && all('.toggle-button').length === 2, '仅正文显隐错误');
-    const lines = el => Math.round(el.clientHeight / parseFloat(getComputedStyle(el).lineHeight));
-    check(all('.origin-body').every(el => lines(el) === 3), '预览不是三行');
-    await click('.toggle-button');
-    check(all('.origin-body').map(lines).join() === '4,3', '逐日展开错误');
-    await click('.toggle-button');
-    check(lines(q('.origin-body')) === 3, '无法收起');
+    const bodies = all('.origin-body');
+    check(!q('.task-day, .words, .toggle-button') && all('.origin-day').length === 2 &&
+      bodies.length === 2 && bodies[0].innerText.includes('复核数据') && bodies[1].innerText.includes('交互测试') &&
+      bodies.every(el => getComputedStyle(el).webkitLineClamp === 'none') &&
+      !q('.origin-day .mood-face, .origin-day svg'), '每日记录未直接展示原文');
     days[0].tasks = [task]; days[0].mood = 3; days[1].mood = 4;
     words.push({ word: '实验', count: 3, dates: [monday, today] });
     mentions.push({ threadId: 'a', entryId: today, quote: '交互测试' });
@@ -264,11 +262,10 @@
     fits();
     await choose(picker, 'new');
     set('.new-thread input', '临时主题');
-    await click('.toggle-button');
     await click('[title=前一周]');
     check(q('.empty-week') && !q('.content').scrollTop, '翻周未回顶部');
     await click('[title=回到本周]');
-    check(!q('.new-thread, .quote-bar, .toggle-button[aria-expanded=true]') && picked() === '实验记录', '切周后临时状态残留或归属丢失');
+    check(!q('.new-thread, .quote-bar, .toggle-button') && picked() === '实验记录', '切周后临时状态残留或归属丢失');
     noLegacy(); fits();
   }
   run().then(testWeek).then(() => document.title = "PASS", error => {

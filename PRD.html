@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Tidelog 产品需求文档 v0.21</title>
+<title>Tidelog 产品需求文档 v0.22</title>
 <style>
 :root{
   --paper:#FBFAF8;
@@ -140,7 +140,7 @@ textarea:focus,input:focus,button:focus-visible{outline:2px solid var(--accent);
 
 <main>
 <header>
-  <div class="kicker">Product Requirements · v0.21</div>
+  <div class="kicker">Product Requirements · v0.22</div>
   <h1>Tidelog</h1>
   <p class="lede">个人日记与复盘应用。日记照常自由地写，复盘只做短的评述；两者并行，互不吞并。每周一次压缩，每一条反复出现的问题沿时间累积成一条线。</p>
   <div class="meta">
@@ -439,8 +439,8 @@ textarea:focus,input:focus,button:focus-visible{outline:2px solid var(--accent);
     </tr>
     <tr>
       <td>每日记录</td>
-      <td>按日期显示心情与正文预览</td>
-      <td>正文默认三行并逐日展开；只保留原始文字，不重复列出任务条目；正文片段仍可挂到主题。</td>
+      <td>按日期显示原文全文</td>
+      <td>只显示有非空正文的日期；正文直接完整展示，不提供展开/收起；不重复列出任务条目与心情图标；正文片段仍可挂到主题。</td>
     </tr>
   </tbody>
 </table>
@@ -547,7 +547,7 @@ textarea:focus,input:focus,button:focus-visible{outline:2px solid var(--accent);
 <ul>
   <li>两台设备各自记录「我上次与对方同步到哪个版本」。下一次处于同一局域网（或手动指定地址）时，只补差量。</li>
   <li>手机与桌面不同时开机、不在同一 Wi-Fi，都是正常状态，应用不因此报错或提示未同步。</li>
-  <li>局域网自动发现可能被路由器或系统拦截，因此<strong>必须提供手动输入地址的入口</strong>，不能只依赖自动发现。首次配对需要双方确认一个配对码。</li>
+  <li>同步角色固定：<strong>桌面端只负责接收同步请求，手机端只负责发起同步，二者不可颠倒</strong>。手机端必须提供手动输入桌面地址的入口，不依赖自动发现。首次配对需要双方确认一个配对码。</li>
 </ul>
 
 <p><strong>合并单位是条目，不是文件。</strong></p>
@@ -564,7 +564,7 @@ textarea:focus,input:focus,button:focus-visible{outline:2px solid var(--accent);
 
 <p><strong>异常。</strong></p>
 <ul>
-  <li>未发现对端：显示「未发现设备」，并提供输入地址的入口，不自动反复重试。</li>
+  <li>手机无法连接桌面端（桌面未开启接收、不在同一局域网或地址错误）：原地显示原因并保留已填地址，不自动反复重试。</li>
   <li>配对码不匹配：拒绝同步，不覆盖本地数据。</li>
   <li>版本差异过大：先提示预计传输量，由使用者确认后再开始。</li>
 </ul>
@@ -713,6 +713,13 @@ textarea:focus,input:focus,button:focus-visible{outline:2px solid var(--accent);
 <table>
   <thead><tr><th style="width:10%">版本</th><th style="width:16%">日期</th><th>变更</th></tr></thead>
   <tbody>
+    <tr>
+      <td>v0.22</td>
+      <td>2026-12-25</td>
+      <td>
+        局域网同步角色固定：桌面端只负责接收同步请求（开启接收、显示本机地址、输入手机屏幕上的配对码、处理冲突副本），不发现设备、不连接对端、不发起同步；手机端只作为发起方，手动输入桌面地址并发起配对与同步。两者不可颠倒。
+      </td>
+    </tr>
     <tr>
       <td>v0.21</td>
       <td>2026-12-25</td>

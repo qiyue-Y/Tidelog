@@ -10,17 +10,15 @@
   const LAST_SYNCED = "2026-12-25T08:30:00.000Z";
   const entries = {};
   const plans = {};
-  let seq = 0;
   let deviceName = "我的电脑";
-  let bigNext = false;
   let syncCalls = [];
+  let entryLoads = 0;
   const state = {
     deviceId: "dev-mine",
     deviceName: "我的电脑",
     listening: false,
     port: null,
     addresses: [],
-    discovered: [],
     peer: null,
     pair: null,
     pendingPair: null,
@@ -30,6 +28,7 @@
   window.__mock = {
     state,
     syncCalls,
+    entryLoads: () => entryLoads,
     setConflicts(list) {
       conflicts = list;
       state.unresolvedConflicts = list.length;
@@ -65,11 +64,14 @@
         case "get_close_action": return "tray";
         case "get_autostart_enabled": return false;
         case "get_logical_date": return { date: TODAY, weekStart: "2026-12-21" };
-        case "get_entry": return entries[args.date] ?? null;
+        case "get_entry":
+          entryLoads += 1;
+          return entries[args.date] ?? null;
         case "save_entry":
           entries[args.date] = { ...args, id: `e-${args.date}`, tasks: [] };
           return entries[args.date];
         case "get_plan": return [...(plans[args.date] ?? [])];
+        case "get_plan_items": return [];
         case "list_threads": return [];
         case "get_week": return {
           weekStart: args.weekStart, weekEnd: "2026-12-27", days: [],
@@ -79,61 +81,25 @@
           state.listening = true;
           state.port = 47821;
           state.addresses = ["192.168.1.5:47821"];
-          state.discovered = [
-            { deviceId: "dev-peer", deviceName: "手机", addr: "192.168.1.9:47821", paired: false },
-          ];
           return { port: 47821, addresses: [...state.addresses] };
         case "stop_sync_listen":
           state.listening = false;
           state.port = null;
           state.addresses = [];
-          state.discovered = [];
           return undefined;
         case "get_sync_state": return structuredClone(state);
-        case "request_pair":
-          state.pair = {
-            role: "initiator", state: "waiting_code", deviceName: "手机", code: "246810",
-            expiresAt: "2026-12-25T09:00:00.000Z",
-          };
-          return { code: "246810", expiresAt: state.pair.expiresAt };
-        case "cancel_pair":
-          state.pair = null;
-          return undefined;
         case "submit_pair_code":
           if (!/^\d{6}$/.test(args.code)) throw error("VALIDATION_FAILED", "配对码为 6 位数字");
           state.pendingPair = null;
-          state.peer = {
-            deviceId: "dev-peer", deviceName: "手机", lastAddr: "192.168.1.9:47821", lastSyncedAt: null,
-          };
           return undefined;
         case "reject_pair":
           state.pendingPair = null;
           return undefined;
+        case "request_pair":
+        case "cancel_pair":
         case "preview_sync":
-          if (!state.peer) throw error("SYNC_UNPAIRED", "尚未配对，请先完成配对");
-          if (bigNext) {
-            bigNext = false;
-            return {
-              peerName: "手机",
-              outgoing: { rows: 130, bytes: 2097152 },
-              incoming: { rows: 0, bytes: 0 },
-              needsConfirm: true,
-            };
-          }
-          return {
-            peerName: "手机",
-            outgoing: { rows: 2, bytes: 900 },
-            incoming: { rows: 0, bytes: 0 },
-            needsConfirm: false,
-          };
         case "run_sync":
-          if (!state.peer) throw error("SYNC_UNPAIRED", "尚未配对，请先完成配对");
-          state.peer.lastSyncedAt = LAST_SYNCED;
-          if (window.__mock.nextConflict) {
-            window.__mock.setConflicts([conflictCopy()]);
-            return { applied: 1, conflicts: 1, outgoingRows: 1, incomingRows: 1 };
-          }
-          return { applied: 2, conflicts: 0, outgoingRows: 2, incomingRows: 0 };
+          throw error("VALIDATION_FAILED", `桌面端不应调用命令 ${command}`);
         case "list_conflict_copies":
           return structuredClone(conflicts);
         case "resolve_conflict_copy":
@@ -183,26 +149,20 @@
       "set_settings 未带 deviceName",
     );
 
-    // 查找附近设备：监听、本机地址、发现设备
-    await clickEl(buttonByText(".sync-block", "查找附近设备"));
+    // 桌面只做接收方：没有发现、对方地址输入、立即同步入口
+    check(!buttonByText(".sync-settings", "查找附近设备"), "桌面端不应出现发现入口");
+    check(!q('.sync-settings input[aria-label="对方地址"]'), "桌面端不应出现对端地址输入");
+    check(!buttonByText(".sync-settings", "立即同步"), "桌面端不应出现立即同步");
+    check(q(".sync-block").innerText.includes("只接收"), "缺少接收方说明");
+
+    // 开启接收：本机地址 + 等待手机发起
+    await clickEl(buttonByText(".sync-block", "开启接收"));
     await waitSync();
-    check(q(".sync-settings").innerText.includes("停止查找"), "监听中按钮未变停止查找");
+    check(buttonByText(".sync-block", "停止接收"), "开启接收后按钮未变停止接收");
     check(q(".sync-addr")?.textContent.trim() === "192.168.1.5:47821", "本机地址未显示");
-    const deviceRow = q(".sync-device-list li");
-    check(deviceRow && deviceRow.innerText.includes("手机") && deviceRow.innerText.includes("192.168.1.9:47821"), "发现设备列表错误");
-    check(buttonByText(".sync-device-list", "配对"), "发现设备缺少配对按钮");
+    check(q(".sync-block").innerText.includes("同步只能由手机发起"), "缺少角色提示");
 
-    // 发起配对：显示 6 位码 + 取消
-    await clickEl(buttonByText(".sync-device-list", "配对"));
-    await waitSync();
-    check(q(".sync-pair-code")?.textContent.trim() === "246810", "配对码未显示");
-    check(q(".sync-settings").innerText.includes("对方"), "配对提示文案缺失");
-    check(buttonByText(".sync-panel", "取消"), "配对区缺少取消按钮");
-    await clickEl(buttonByText(".sync-panel", "取消"));
-    await waitSync();
-    check(!state.pair, "取消配对后状态未清空");
-
-    // 被动方：pendingPair 经轮询出现，错误码校验与确认
+    // 手机端发起配对，桌面端输入码确认
     state.pendingPair = { deviceName: "手机", expiresAt: "2026-12-25T09:00:00.000Z" };
     await waitPoll();
     check(q(".sync-settings").innerText.includes("手机 请求配对"), "待确认配对请求未显示");
@@ -216,42 +176,25 @@
     check(!state.pendingPair, "确认配对后 pendingPair 未清空");
     check(syncCalls.some(([cmd]) => cmd === "submit_pair_code"), "submit_pair_code 未调用");
 
-    // 发起方配对完成 + 对端信息出现（轮询驱动）
-    state.pair = {
-      role: "initiator", state: "paired", deviceName: "手机",
-      expiresAt: "2026-12-25T09:00:00.000Z",
-    };
+    // 手机端验证通过后，桌面端轮询出现对端信息，但没有立即同步按钮
     state.peer = {
       deviceId: "dev-peer", deviceName: "手机", lastAddr: "192.168.1.9:47821", lastSyncedAt: null,
     };
-    state.discovered = [];
     await waitPoll();
-    check(q(".sync-settings").innerText.includes("配对成功"), "配对成功状态未显示");
-    check(q(".sync-settings").innerText.includes("手机") && q(".sync-settings").innerText.includes("尚未同步"), "对端信息错误");
+    check(
+      q(".sync-settings").innerText.includes("手机") &&
+        q(".sync-settings").innerText.includes("尚未同步") &&
+        q(".sync-settings").innerText.includes("同步由手机端发起"),
+      "对端信息错误",
+    );
+    check(!buttonByText(".sync-settings", "立即同步"), "桌面端不应出现立即同步按钮");
 
-    // 普通同步
-    await clickEl(buttonByText(".sync-settings", "立即同步"));
-    await waitSync(200);
-    check(hasOk("已合并 2 条，冲突 0 条"), "同步结果文案错误");
+    // 手机端发起同步后：轮询发现上次同步时间变化、冲突副本出现
+    state.peer.lastSyncedAt = LAST_SYNCED;
+    window.__mock.setConflicts([conflictCopy()]);
+    await waitPoll();
+    check(hasOk("已收到手机端同步"), "未提示收到手机端同步");
     check(q(".sync-settings").innerText.includes("上次同步："), "同步后未显示上次同步时间");
-
-    // 大传输确认
-    bigNext = true;
-    await clickEl(buttonByText(".sync-settings", "立即同步"));
-    await waitSync(200);
-    check(q(".sync-confirm"), "大传输未出现确认条");
-    check(q(".sync-confirm").innerText.includes("130 条") && q(".sync-confirm").innerText.includes("2.0 MB"), "确认条传输量文案错误");
-    await clickEl(buttonByText(".sync-confirm", "开始同步"));
-    await waitSync(200);
-    const lastRun = [...syncCalls].reverse().find(([cmd]) => cmd === "run_sync");
-    check(lastRun && lastRun[1].confirmed === true, "确认后 run_sync 未带 confirmed=true");
-    check(hasOk("已合并 2 条"), "确认后同步结果错误");
-
-    // 冲突副本：出现、展开、设为当前后消失
-    window.__mock.nextConflict = true;
-    await clickEl(buttonByText(".sync-settings", "立即同步"));
-    await waitSync(200);
-    window.__mock.nextConflict = false;
     check(q(".sync-conflicts") && q(".sync-conflicts").innerText.includes("冲突副本（1）"), "冲突副本区未显示");
     check(q(".sync-conflict-content")?.textContent.includes("旧的一版正文"), "冲突副本内容错误");
     check(!q(".sync-conflict-content")?.classList.contains("expanded"), "冲突内容默认不应展开");
@@ -263,17 +206,28 @@
     check(hasOk("已切回该版本"), "切回提示缺失");
     check(syncCalls.some(([cmd, args]) => cmd === "resolve_conflict_copy" && args.action === "apply"), "resolve 未调用 apply");
 
-    // 停止查找
-    await clickEl(buttonByText(".sync-block", "停止查找"));
+    // 停止接收
+    await clickEl(buttonByText(".sync-block", "停止接收"));
     await waitSync();
-    check(buttonByText(".sync-block", "查找附近设备"), "停止后按钮未恢复查找附近设备");
-    // 离开设置页时自动停止监听
-    await clickEl(buttonByText(".sync-block", "查找附近设备"));
+    check(buttonByText(".sync-block", "开启接收"), "停止后按钮未恢复开启接收");
+
+    // 再次开启后离开设置页：自动停止监听并刷新当前日期
+    await clickEl(buttonByText(".sync-block", "开启接收"));
     await waitSync();
+    const loadsBeforeLeave = window.__mock.entryLoads();
+    const stopsBeforeLeave = syncCalls.filter(([cmd]) => cmd === "stop_sync_listen").length;
     await click('[title=今天]');
-    await sleep(250);
-    const stopCount = syncCalls.filter(([cmd]) => cmd === "stop_sync_listen").length;
-    check(stopCount >= 2, "离开设置页未调用 stop_sync_listen");
+    await sleep(300);
+    check(window.__mock.entryLoads() > loadsBeforeLeave, "离开设置页未刷新当前日期");
+    check(
+      syncCalls.filter(([cmd]) => cmd === "stop_sync_listen").length > stopsBeforeLeave,
+      "离开设置页未调用 stop_sync_listen",
+    );
+
+    // 桌面端绝不调用发起方命令
+    const forbidden = syncCalls.map(([cmd]) => cmd).filter(cmd =>
+      ["request_pair", "cancel_pair", "preview_sync", "run_sync"].includes(cmd));
+    check(forbidden.length === 0, `桌面端调用了发起命令：${forbidden.join(",")}`);
 
     const content = q(".content");
     check(content.scrollWidth <= content.clientWidth, "设置页横向溢出");

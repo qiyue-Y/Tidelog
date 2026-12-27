@@ -3,9 +3,9 @@
 | 项 | 值 |
 |---|---|
 | 状态 | 已确认 |
-| 版本 | 0.23 |
+| 版本 | 0.24 |
 | 日期 | 2026-12-25 |
-| 关联 | `PRD.html` v0.21 |
+| 关联 | `PRD.html` v0.22 |
 | 覆盖范围 | Windows 桌面端 P0 详细到可直接实现；月/年复盘只定契约；Android 与多端同步暂不实现 |
 | 平台 | Windows 桌面（Tauri 2） |
 
@@ -30,7 +30,7 @@
 | 中文分词 | `jieba-rs`，保留名词/动词类词性（`n*` / `v*`） | 「反复出现的词」必须可复现、不依赖网络；实测 jieba-rs 把「拖延 / 熬夜 / 开会」标成 v、「实验」标成 vn，只取 `n*` 会漏掉 PRD 例子 | 交给 AI（不可复现、每次结果不同） |
 | AI 接入 | OpenAI 兼容 `/chat/completions`，`base_url` 与 `model` 可配 | DeepSeek 等国内服务都兼容此协议，换供应商只改配置 | 绑定单一 SDK |
 | 局域网服务 | `axum` 起临时 HTTP 服务 | 与 Tauri 同进程，端口可控 | WebSocket（首版无实时需求） |
-| 局域网发现 | `mdns-sd` | 自动发现只是便利，失败有手动入口 | 只做手动（体验差） |
+| 局域网服务元数据 | `mdns-sd` | 桌面接收端注册 `_tidelog._tcp.local.`；首版不浏览/不自动发现，手机手输地址 | 只做手动 |
 | 密钥存储 | `keyring`（Windows 下即凭据管理器 / DPAPI） | 密钥不落明文、不进配置文件与日志；换 key 不必改系统环境变量 | 环境变量（配置体验差）、明文配置文件（等于不加密） |
 | 打包 | `tauri-bundler` | 官方 | — |
 
@@ -593,7 +593,7 @@ M3 已实现（2026-12-15，详见 `SPEC-003`）：周导航（前一周 / 后�
 
 ## 7. 同步协议（P2，契约先定）
 
-> 2026-12-25：桌面端实现见 `docs/SPECS/SPEC-008-lan-sync.md`；`entries`/`summaries` 确定性 id、`thread_aliases`/`merge_logs` 同步列、`sync_peers`、配对/信封/端点/游标细节以 SPEC-008 为准（Android 客户端见 `SPEC-009`）。
+> 2026-12-25：桌面端实现见 `docs/SPECS/SPEC-008-lan-sync.md`；`entries`/`summaries` 确定性 id、`thread_aliases`/`merge_logs` 同步列、`sync_peers`、配对/信封/端点/游标细节以 SPEC-008 为准（Android 客户端见 `SPEC-009`）。**角色固定不可颠倒：桌面端只负责接收同步请求（B），手机端只负责发起同步（A）；桌面不发现、不连接对端、不发起同步，手机不监听。**
 
 ### 7.1 基本假设
 
@@ -603,9 +603,9 @@ M3 已实现（2026-12-15，详见 `SPEC-003`）：周导航（前一周 / 后�
 
 ### 7.2 握手
 
-双方都起同样的服务，谁连谁都可以。以下用 A（主动方）、B（被动方）描述：
+角色固定：手机端只发起、桌面端只接收并应答，二者不可颠倒。以下用 A（手机发起方）、B（桌面接收方）描述：
 
-1. A 广播 mDNS 服务 `_tidelog._tcp.local.`，或直接尝试上次地址、或用户手输 IP。
+1. B（桌面）在「开启接收」时注册 mDNS 服务 `_tidelog._tcp.local.`（首版不浏览/不自动发现）；A（手机）直接手输桌面显示或上次成功的 `主机:端口`。
 2. A 发 `POST /sync/hello`，带 `{deviceId, deviceName, recvSeqFromB}`。
 3. B 校验配对状态，返回 `{deviceId, deviceName, recvSeqFromA}`。未配对则返回 401，走 §7.4 配对。
 4. 双方各自判断：对方已有我的哪些记录（`recvSeqFromA` / `recvSeqFromB`），据此生成差量。
@@ -805,6 +805,7 @@ S-1、S-4 已在 v0.2 拍板（见上表）。以下三项来自 PRD 的待定�
 
 | 版本 | 日期 | 变更 |
 |---|---|---|
+| 0.24 | 2026-12-25 | 局域网同步角色固定（详见 SPEC-008 v0.3）：桌面端只接收同步请求（开启接收、显示本机地址、输入手机配对码、处理冲突副本），不发现/不输对端地址/不发起同步；手机端只发起同步（手输桌面地址、显示 6 位配对码、立即同步/大传输确认）；§7 同步协议改为 A=手机发起方、B=桌面接收方。 |
 | 0.23 | 2026-12-25 | M5 主题页（详见 SPEC-007）：新增迁移 `0003_merge_logs.sql`；`list_threads` 增加 `dormant` / `mentionCount` / `firstDate` / `lastDate` / `recentDates` 派生与排序；新增 `get_thread` / `rename_thread` / `merge_threads` / `undo_merge` / `archive_thread` / `unarchive_thread`（SPEC-001 §4.3 的 `unarchive_thread` 为 0003 后补充）；`get_week` 保留归档/休眠主题当周提及（修改 SPEC-003 旧约定）；报错文案统一用「主题」而非「线」。`check:rs` 78、`check:web` 45 通过；浏览器 `/tests/threads-page.html`、`/tests/frontend-polish.html`、`/tests/ai-flows.html` PASS。 |
 | 0.22 | 2026-12-15 | M3 周复盘本地块落地（详见 SPEC-003）：新增 `domain/word_freq.rs`（jieba-rs、`n*`/`v*` + 停用词 + ≥3 次/≥2 字/前 5）、`db/threads.rs`、`db/week.rs` 与 `commands/threads.rs`、`commands/week.rs`，注册 `get_week` / `list_threads` / `create_thread` / `assign_task_thread` / `add_mention`；删任务同步软删除任务提及；`Cargo.toml` 新增 `jieba-rs = "0.12"`。前端 `src/api/week.ts`、`threads.ts`、`components/WeekView.vue`，侧栏「本周」启用。`get_week` 本地结构改为 `weekStart/weekEnd/days/restCount/threads/repeatedWords`（去掉 `unrecordedCount`，`DaySlot.state` 含 `future`）。`check:rs` 58、`check:web` 36 测试通过；WebView2 CDP 实测新建线、归线/改线/不归类、原文挂线、翻周、空态、刷新持久化、1000×600 无溢出、明暗截图。 |
 | 0.21 | 2026-12-15 | 今天页布局调整：心情五档从正文卡头部移到日期行右侧（与日期同一行），移除心情选择器的底衬背景；取消独立任务卡，任务列表与添加输入并入正文卡、置于正文内容下方并用 1px 分割线隔开（无任务时添加行不画额外上边线）。`check:web` 31 测试与构建通过；WebView2 实测心情与日期同行靠右、无背景，任务在正文卡内顺序为正文→分割线→任务列表→添加行，1000×600 今天与补写日无重叠、无横向溢出；截图 `.screenshots/r6-{light,dark,1000,light-empty}.png`。 |

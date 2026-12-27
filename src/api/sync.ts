@@ -1,12 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
 
-export interface SyncDiscovered {
-  deviceId: string;
-  deviceName: string;
-  addr: string;
-  paired: boolean;
-}
-
 export interface SyncPeer {
   deviceId: string;
   deviceName: string;
@@ -34,7 +27,6 @@ export interface SyncState {
   listening: boolean;
   port: number | null;
   addresses: string[];
-  discovered: SyncDiscovered[];
   peer: SyncPeer | null;
   pair: SyncPair | null;
   pendingPair: SyncPendingPair | null;

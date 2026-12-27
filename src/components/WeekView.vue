@@ -30,15 +30,12 @@ const threads = ref<ThreadCard[]>([]);
 const busy = ref(false);
 const taskError = ref<{ id: string; message: string } | null>(null);
 const draft = ref<{ taskId: string; name: string; kind: ThreadKind; created?: ThreadCard } | null>(null);
-const expanded = ref<Record<string, boolean>>({});
-const longDays = ref<string[]>([]);
 const pendingQuote = ref<{ entryId: string; date: string; quote: string } | null>(null);
 const pickingThreadForQuote = ref(false);
 const mentionError = ref("");
 const quoteBar = ref<HTMLElement | null>(null);
 const weekPage = ref<HTMLElement | null>(null);
 let quoteRange: Range | null = null;
-let observer: ResizeObserver | undefined;
 
 const isCurrentWeek = computed(() => weekStart.value === currentWeekStart.value);
 const weekMeta = computed(() => {
@@ -50,9 +47,7 @@ const weekMeta = computed(() => {
 const records = computed(() => week.value?.days.filter(day =>
   day.state !== "future" && (day.body.trim() || day.tasks.length || day.mood !== null),
 ) ?? []);
-const originDays = computed(() => records.value.filter(day =>
-  day.body.trim() || day.mood !== null,
-));
+const originDays = computed(() => records.value.filter(day => day.body.trim()));
 const taskDays = computed(() => records.value.filter(day => day.tasks.length));
 const summaries = computed(() => {
   const tasks = taskDays.value.flatMap(day => day.tasks);
@@ -96,8 +91,6 @@ async function loadWeek(start?: string) {
   week.value = null;
   loadError.value = refreshError.value = "";
   taskError.value = draft.value = null;
-  expanded.value = {};
-  longDays.value = [];
   clearPendingQuote();
   weekPage.value?.parentElement?.scrollTo(0, 0);
   try {
@@ -193,20 +186,6 @@ async function assignTo(task: WeekTask, threadId?: string | null) {
   }
 }
 
-function measurePreviews() {
-  const bodies = weekPage.value?.querySelectorAll<HTMLElement>(".origin-body.preview");
-  if (bodies) longDays.value = Array.from(bodies)
-    .filter(body => body.scrollHeight > body.clientHeight)
-    .map(body => body.dataset.date!);
-  positionQuote();
-}
-
-function toggleDay(date: string) {
-  clearPendingQuote();
-  expanded.value[date] = !expanded.value[date];
-  void nextTick(measurePreviews);
-}
-
 function clearPendingQuote() {
   resetQuote();
   window.getSelection()?.removeAllRanges();
@@ -287,8 +266,6 @@ onMounted(() => {
   document.addEventListener("selectionchange", onSelectionChange);
   document.addEventListener("scroll", positionQuote, true);
   window.addEventListener("resize", positionQuote);
-  observer = new ResizeObserver(measurePreviews);
-  if (weekPage.value) observer.observe(weekPage.value);
   void loadWeek();
 });
 
@@ -296,7 +273,6 @@ onBeforeUnmount(() => {
   document.removeEventListener("selectionchange", onSelectionChange);
   document.removeEventListener("scroll", positionQuote, true);
   window.removeEventListener("resize", positionQuote);
-  observer?.disconnect();
 });
 </script>
 
@@ -422,20 +398,9 @@ onBeforeUnmount(() => {
       <section v-if="originDays.length" class="week-origin">
         <h2>每日记录</h2>
         <article v-for="day in originDays" :key="day.date" class="card origin-day">
-          <h3>
-            {{ dayLabel(day.date) }}
-            <span v-if="day.mood" role="img" :aria-label="`心情：${MOODS[day.mood - 1]}`" :title="MOODS[day.mood - 1]">
-              <MoodFace :level="day.mood - 1" />
-            </span>
-          </h3>
-          <template v-if="day.body.trim()">
-            <div class="origin-body" :class="{ preview: !expanded[day.date] }" :id="`body-${day.date}`"
-              :data-entry-id="day.entryId" :data-date="day.date" tabindex="0">{{ day.body }}</div>
-            <button v-if="expanded[day.date] || longDays.includes(day.date)" type="button" class="toggle-button"
-              :aria-controls="`body-${day.date}`" :aria-expanded="!!expanded[day.date]" @click="toggleDay(day.date)">
-              {{ expanded[day.date] ? '收起' : '展开全文' }}
-            </button>
-          </template>
+          <h3>{{ dayLabel(day.date) }}</h3>
+          <div class="origin-body" :id="`body-${day.date}`"
+            :data-entry-id="day.entryId" :data-date="day.date" tabindex="0">{{ day.body }}</div>
         </article>
         <div v-if="pendingQuote" ref="quoteBar" class="quote-bar" role="group" aria-label="选中片段"
           @mousedown.prevent @keydown.esc="clearPendingQuote">
@@ -575,13 +540,6 @@ li::marker { color: var(--muted); }
   white-space: pre-wrap;
   user-select: text;
 }
-.preview {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-  overflow: hidden;
-}
-button.toggle-button:not(.icon-button) { border: 0; padding: 4px 0; }
 .quote-bar {
   position: fixed;
   z-index: 1;

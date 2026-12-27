@@ -2,6 +2,7 @@ import { createApp } from "vue";
 import App from "./App.vue";
 import StickyNote from "./StickyNote.vue";
 import "./styles/tokens.css";
+import "./styles/desktop-fonts.css";
 
 const params = new URLSearchParams(window.location.search);
 

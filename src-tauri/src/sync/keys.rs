@@ -5,11 +5,16 @@ use aes_gcm::aead::{Aead, KeyInit};
 use aes_gcm::{Aes256Gcm, Nonce};
 
 use crate::db::AppError;
-use crate::secrets::{dpapi_protect, dpapi_unprotect};
 
 use super::crypto::random_bytes;
 
+#[cfg(windows)]
+use crate::secrets::{dpapi_protect, dpapi_unprotect};
+
+#[cfg(windows)]
 const MAGIC: &[u8; 4] = b"TSP1";
+#[cfg(not(windows))]
+const MAGIC: &[u8; 4] = b"TSP2";
 const NONCE_LEN: usize = 12;
 
 fn io_err(action: &str, error: impl std::fmt::Display) -> AppError {
@@ -24,7 +29,8 @@ pub fn key_path(data_dir: &Path, peer_device_id: &str) -> PathBuf {
     keys_dir(data_dir).join(format!("{peer_device_id}.key"))
 }
 
-/// 配对密钥文件：随机 master key 用 DPAPI 包裹 + AES-256-GCM 密文，沿用 secrets.rs 的 A2 思路。
+#[cfg(windows)]
+/// 桌面端：随机 master key 用 DPAPI 包裹 + AES-256-GCM 密文，沿用 secrets.rs 的 A2 思路。
 pub fn save_peer_key(
     data_dir: &Path,
     peer_device_id: &str,
@@ -51,6 +57,7 @@ pub fn save_peer_key(
     Ok(())
 }
 
+#[cfg(windows)]
 pub fn load_peer_key(data_dir: &Path, peer_device_id: &str) -> Result<Option<[u8; 32]>, AppError> {
     let path = key_path(data_dir, peer_device_id);
     if !path.exists() {
@@ -82,6 +89,78 @@ pub fn load_peer_key(data_dir: &Path, peer_device_id: &str) -> Result<Option<[u8
     let plain = cipher
         .decrypt(Nonce::from_slice(nonce), &data[wrapped_end + NONCE_LEN..])
         .map_err(|_| AppError::new("IO_ERROR", "配对密钥解密失败（文件损坏或已更换用户）"))?;
+    let key: [u8; 32] = plain
+        .as_slice()
+        .try_into()
+        .map_err(|_| AppError::new("IO_ERROR", "配对密钥长度错误"))?;
+    Ok(Some(key))
+}
+
+#[cfg(not(windows))]
+fn load_or_create_master(data_dir: &Path) -> Result<[u8; 32], AppError> {
+    let dir = keys_dir(data_dir);
+    fs::create_dir_all(&dir).map_err(|error| io_err("创建配对密钥目录失败", error))?;
+    let path = dir.join("master.key");
+    if path.exists() {
+        let bytes = fs::read(&path).map_err(|error| io_err("读取配对主密钥失败", error))?;
+        return bytes
+            .as_slice()
+            .try_into()
+            .map_err(|_| AppError::new("IO_ERROR", "配对主密钥长度错误"));
+    }
+    let master = random_bytes(32)?;
+    fs::write(&path, &master).map_err(|error| io_err("写入配对主密钥失败", error))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
+    }
+    master
+        .as_slice()
+        .try_into()
+        .map_err(|_| AppError::new("IO_ERROR", "配对主密钥长度错误"))
+}
+
+/// 移动端：系统沙箱保护的应用私有目录；master key 存同目录（0600）+ AES-256-GCM 密文。
+#[cfg(not(windows))]
+pub fn save_peer_key(
+    data_dir: &Path,
+    peer_device_id: &str,
+    key: &[u8; 32],
+) -> Result<(), AppError> {
+    let master = load_or_create_master(data_dir)?;
+    let cipher = Aes256Gcm::new_from_slice(&master)
+        .map_err(|_| AppError::new("IO_ERROR", "配对密钥主密钥长度错误"))?;
+    let nonce = random_bytes(NONCE_LEN)?;
+    let encrypted = cipher
+        .encrypt(Nonce::from_slice(&nonce), key.as_slice())
+        .map_err(|_| AppError::new("IO_ERROR", "配对密钥加密失败"))?;
+    let mut out = Vec::with_capacity(MAGIC.len() + NONCE_LEN + encrypted.len());
+    out.extend_from_slice(MAGIC);
+    out.extend_from_slice(&nonce);
+    out.extend_from_slice(&encrypted);
+    fs::write(key_path(data_dir, peer_device_id), out)
+        .map_err(|error| io_err("写入配对密钥失败", error))?;
+    Ok(())
+}
+
+#[cfg(not(windows))]
+pub fn load_peer_key(data_dir: &Path, peer_device_id: &str) -> Result<Option<[u8; 32]>, AppError> {
+    let path = key_path(data_dir, peer_device_id);
+    if !path.exists() {
+        return Ok(None);
+    }
+    let data = fs::read(&path).map_err(|error| io_err("读取配对密钥失败", error))?;
+    if data.len() < MAGIC.len() + NONCE_LEN || &data[..MAGIC.len()] != MAGIC {
+        return Err(AppError::new("IO_ERROR", "配对密钥文件格式错误"));
+    }
+    let master = load_or_create_master(data_dir)?;
+    let cipher = Aes256Gcm::new_from_slice(&master)
+        .map_err(|_| AppError::new("IO_ERROR", "配对密钥主密钥长度错误"))?;
+    let nonce = &data[MAGIC.len()..MAGIC.len() + NONCE_LEN];
+    let plain = cipher
+        .decrypt(Nonce::from_slice(nonce), &data[MAGIC.len() + NONCE_LEN..])
+        .map_err(|_| AppError::new("IO_ERROR", "配对密钥解密失败（文件损坏）"))?;
     let key: [u8; 32] = plain
         .as_slice()
         .try_into()

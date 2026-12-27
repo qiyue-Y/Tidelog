@@ -22,14 +22,6 @@
   font-display: swap;
 }
 
-@font-face {
-  font-family: "OPPO Sans 4.0";
-  src: url("../assets/fonts/oppo-sans-4.0-var.ttf") format("truetype");
-  font-style: normal;
-  font-weight: 100 700;
-  font-display: swap;
-}
-
 :root {
   color-scheme: light;
   --bg: #e9e9ec;

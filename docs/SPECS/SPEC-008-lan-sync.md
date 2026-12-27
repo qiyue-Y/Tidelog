@@ -2,11 +2,11 @@
 
 | 项 | 值 |
 |---|---|
-| 状态 | 已确认（2026-12-25，§10 已拍板） |
-| 版本 | 0.2 |
+| 状态 | 已确认（2026-12-25，§10 已拍板；同日按用户决定收紧同步角色：桌面只接收、手机只发起） |
+| 版本 | 0.3 |
 | 日期 | 2026-12-25 |
-| 关联 | `PRD.html` v0.21（FR-08）、`SPEC-001` v0.23 §3.1 / §7、`SPEC-009` |
-| 平台 | Windows 桌面端（先验收）；Android 端复用同一协议与合并模块（见 SPEC-009） |
+| 关联 | `PRD.html` v0.22（FR-08）、`SPEC-001` v0.23 §3.1 / §7、`SPEC-009` |
+| 平台 | Windows 桌面端（只接收同步请求）；Android 端（只发起同步，见 SPEC-009） |
 
 本文把 `PRD` FR-08 与 `SPEC-001` §7 的同步契约落成可实现的桌面端方案：两台设备在同一局域网里「见面即同步」，不设中心服务器、不做实时同步。PRD 是产品行为的唯一事实源；本文与 PRD 冲突时以 PRD 为准并回改本文。Android 客户端单独见 `SPEC-009`。
 
@@ -14,10 +14,10 @@
 
 | # | 决定 |
 |---|---|
-| D1 | 启用 PRD FR-08（原 P2）。先做桌面端（服务器 + 客户端 + 合并 + 设置页 UI），Android 客户端见 SPEC-009。最多两台设备；主场景为一台桌面 + 一台手机，桌面↔桌面/两个数据目录用于开发与联调验收。 |
-| D2 | 「见面即同步」：不后台常驻监听、不自动定时重试。用户在设置页「局域网同步」卡手动触发：点「查找附近设备」后本机开始监听（同时 mDNS 广播/浏览，3 分钟无请求或离开设置页/停止/退出即关闭）；设备不在同一 Wi-Fi、对端没开应用都不算错误，只显示未发现/未连接。 |
-| D3 | 发现：mDNS 自动发现只是便利，可能被路由器或系统拦截；**必须提供手输 `主机:端口` 的入口**，并记住上次成功地址（预填）。未发现设备时显示「未发现设备」+ 地址输入，不自动反复重试。 |
-| D4 | 首次配对：发起方显示 6 位数字码（5 分钟过期、连续 5 次错误作废）；双方用 `Argon2id(6 位码, salt = 排序后的两个 deviceId 拼接)` 派生同一把 32 字节密钥；之后所有数据请求用 `XChaCha20-Poly1305` 加密。密钥不落明文、不进数据库/日志/导出。 |
+| D1 | 启用 PRD FR-08（原 P2）。**角色固定不可颠倒：桌面端 = 接收方/应答方（B），只负责接收同步请求；手机端 = 发起方（A），只负责请求同步。** 桌面端包含接收服务 + 合并 + 设置页接收卡；Android 客户端见 SPEC-009。最多两台设备；Rust 单测中双数据目录 A/B 只用于协议与合并验证，不构成桌面端产品入口。 |
+| D2 | 「见面即同步」：不后台常驻监听、不自动定时重试。用户在**桌面端**设置页「局域网同步」卡点「开启接收」后本机开始监听（注册 mDNS，3 分钟无请求或离开设置页/停止/退出即关闭）；由**手机端**输入桌面显示的主机:端口并发起配对与同步；设备不在同一 Wi-Fi、桌面没开接收都不算错误，只显示尚未同步/连接失败。 |
+| D3 | 地址与发现：桌面端只显示本机局域网地址等待手机输入，**不浏览/不发现设备、不提供对端地址输入、不发起连接**；手机端必须提供手输 `主机:端口` 的入口，并记住上次成功地址预填。首版两端都不使用自动发现；mDNS 仅注册不浏览。 |
+| D4 | 首次配对：**手机端（发起方 A）**显示 6 位数字码（5 分钟过期、连续 5 次错误作废）；**桌面端（接收方 B）**输入确认；双方用 `Argon2id(6 位码, salt = 排序后的两个 deviceId 拼接)` 派生同一把 32 字节密钥；之后所有数据请求用 `XChaCha20-Poly1305` 加密。密钥不落明文、不进数据库/日志/导出。 |
 | D5 | 合并以「整行」为单位，不拆字段。两端各自并发修改同一行时，较晚修改的一版胜出；落败的一版原样写入 `conflict_copies`（冲突副本，可在界面查看与切回），不丢弃、不拼接。时间相同则比较 `origin_device` 字典序，大者胜。 |
 | D6 | 传输中断：每批（≤200 行且 ≤1 MiB）在一个事务内合并并推进游标；已提交批次有效，未提交整批回滚，下次从游标续传，不产生半行、不重复应用。 |
 | D7 | 版本差异过大：先显示预计传输量（行数与字节数）由用户确认后再开始。阈值 `LARGE_SYNC_BYTES = 1 MiB`（双向合计），可调。 |
@@ -135,21 +135,21 @@ CREATE TABLE IF NOT EXISTS sync_peers (
 
 ## 4. 协议（细化 SPEC-001 §7）
 
-### 4.1 服务生命周期与发现
+### 4.1 服务生命周期与地址
 
-- 点「查找附近设备」/进入同步会话时启动临时 HTTP 服务（`axum` + `tokio`），绑定 `0.0.0.0`，端口从 `47821` 起、占用则顺延到 `47830`（最多 10 次）。服务只存在于同步会话：3 分钟无任何请求、用户离开设置页/点停止、应用退出即关闭监听并注销 mDNS；不后台常驻、不自动重试。
-- 同时注册 mDNS 服务 `_tidelog._tcp.local.`（`mdns-sd`），TXT：`deviceId=<id>`、`deviceName=<name>`（UTF-8 转义）、`proto=1`；端口由 SRV 记录携带；手动连接用用户输入的 `主机:端口`。
-- 界面显示本机局域网地址（枚举非回环 IPv4 + 实际端口），供自动发现失败时对方手输；上次成功地址存 `sync_peers.last_addr` 并预填。
-- 协议 `proto=1` 与 `schemaVersion=4` 不匹配时返回 `409 { "error": "INCOMPATIBLE" }`，界面提示「两端应用版本不一致，请先升级」，不同步、不改数据。
+- **桌面端（接收方）**点「开启接收」时启动临时 HTTP 服务（`axum` + `tokio`），绑定 `0.0.0.0`，端口从 `47821` 起、占用则顺延到 `47830`（最多 10 次）。服务只存在于同步会话：3 分钟无任何请求、用户离开设置页/点停止、应用退出即关闭监听并注销 mDNS；不后台常驻、不自动重试。**手机端不启动监听服务。**
+- 桌面端同时注册 mDNS 服务 `_tidelog._tcp.local.`（`mdns-sd`），TXT：`deviceId=<id>`、`deviceName=<name>`（UTF-8 转义）、`proto=1`；端口由 SRV 记录携带。首版两端都不浏览/不自动发现，手机只用手输入口；mDNS 注册保留供后续扩展。
+- 桌面端界面显示本机局域网地址（枚举非回环 IPv4 + 实际端口），供手机输入；手机上成功连接后的地址存 `sync_peers.last_addr` 并在下次预填，桌面端不使用该字段。
+- 协议 `proto=1` 与 `schemaVersion=4` 不匹配时返回 `409 { "error": "INCOMPATIBLE" }`，手机界面提示「两端应用版本不一致，请先升级」，不同步、不改数据。
 
 ### 4.2 握手与配对
 
-以下路径都在 `/sync/` 下。`deviceId` = 本机 `meta.deviceId`（UUID v4，创建库时生成）。
+以下路径都在 `/sync/` 下。`deviceId` = 本机 `meta.deviceId`（UUID v4，创建库时生成）。**A = 手机端（唯一发起方），B = 桌面端（唯一接收方）；桌面端不发起任何 `/sync/*` 请求。**
 
 **`POST /sync/hello`（明文 JSON）**
 
 请求：`{ "proto": 1, "schemaVersion": 4, "deviceId": "A", "deviceName": "我的电脑", "recvSeq": 12 }`
-`recvSeq` = 发起方 A 已从 B 收到的 seq 游标（`sync_peers[B].recv_seq`，未配对为 0）。
+`recvSeq` = 手机端 A 已从桌面端 B 收到的 seq 游标（`sync_peers[B].recv_seq`，未配对为 0）。
 
 响应：
 - 未配对（B 没有对端记录，或对端不是 A）→ `401 { "error": "NOT_PAIRED", "deviceId": "B", "deviceName": "我的电脑" }`。
@@ -159,15 +159,15 @@ CREATE TABLE IF NOT EXISTS sync_peers (
 
 **首次配对（未配对时）**
 
-1. A 在界面生成并显示 6 位数字码（`getrandom` 均匀取 0..=999999 左侧补零，5 分钟过期），调 `POST /sync/pair/start`（明文 JSON）：`{ "deviceId": "A", "deviceName": "我的电脑" }`。B 生成 16 字节随机 `challenge` 并保存为「待确认配对请求」（同一时间只保留一个；已有未过期请求返回 `409 { "error": "PAIRING_BUSY" }`），响应 `{ "challenge": "<hex>", "expiresAt": "<UTC ISO>" }`。
-2. B 界面显示「来自 <deviceName> 的配对请求」+ 配对码输入（`get_sync_state.pendingPair`）。用户在 B 输入 A 屏幕上的 6 位码并确认后，B 本地推导
+1. A（手机）在界面生成并显示 6 位数字码（`getrandom` 均匀取 0..=999999 左侧补零，5 分钟过期），调 `POST /sync/pair/start`（明文 JSON）：`{ "deviceId": "A", "deviceName": "我的手机" }`。B（桌面）生成 16 字节随机 `challenge` 并保存为「待确认配对请求」（同一时间只保留一个；已有未过期请求返回 `409 { "error": "PAIRING_BUSY" }`），响应 `{ "challenge": "<hex>", "expiresAt": "<UTC ISO>" }`。
+2. B（桌面）界面显示「来自 <deviceName> 的配对请求」+ 配对码输入（`get_sync_state.pendingPair`）。用户在 B 输入 A 屏幕上的 6 位码并确认后，B 本地推导
    `K = Argon2id(password = 6 位码的 UTF-8, salt = 两个 deviceId 排序（小字典序在前）后直接拼接, m = 64 MiB, t = 3, p = 1, 输出 32 字节)`。
    连续 5 次错误作废该 `challenge`（`401 { "error": "PAIR_REJECTED" }`，界面要求重新发起）；未收到码前视为 pending。
-3. A 每 1 秒调 `POST /sync/pair/verify`，请求体为**用 K 加密的信封**（4.3），明文 `{ "challenge": "<hex>", "proto": 1, "schemaVersion": 4, "deviceId": "A", "deviceName": "..." }`。
+3. A（手机）每 1 秒调 `POST /sync/pair/verify`，请求体为**用 K 加密的信封**（4.3），明文 `{ "challenge": "<hex>", "proto": 1, "schemaVersion": 4, "deviceId": "A", "deviceName": "..." }`。
    - B 尚未收到用户输入的码 → `202 { "status": "pending" }`（明文状态，不加密）。
    - B 已收到码 → 用自己推导的 K 解密并比对 `challenge`：成功则写 `sync_peers[A]`（`recv_seq = 0`）、写密钥文件，返回 `200` + 用 K 加密的 `{ "challenge": "<hex>", "deviceId": "B", "deviceName": "..." }`；解密失败 → `401 { "error": "PAIR_REJECTED" }`（计错误次数）。
    - A 解密响应并比对 `challenge` → 写 `sync_peers[B]`（`recv_seq = 0`）与密钥文件，配对完成。
-4. 取消/拒绝：A 调 `cancel_pair`；B 可调 `POST /sync/pair/cancel`（明文，清 pending）或界面拒绝。5 分钟过期后配对失败，回到初始态。
+4. 取消/拒绝：A（手机）调 `cancel_pair`；B（桌面）可在界面点「拒绝」（`reject_pair`，或 `POST /sync/pair/cancel` 明文清 pending）。5 分钟过期后配对失败，回到初始态。
 5. 配对成功后首次同步 `recv_seq` 均为 0，会把两端所有历史行补过去；之后才按游标增量。
 
 **已配对后的 `hello`** 返回 200；之后所有数据请求必须带加密信封，解密失败 `401 BAD_ENVELOPE`，格式错 `400`。
@@ -187,13 +187,13 @@ CREATE TABLE IF NOT EXISTS sync_peers (
 | `POST /sync/pull` | `{ "since": n, "limit": 200 }` | `{ "rows": [Row, ...], "lastSeq": n }` | B 返回 `origin_device = B AND seq > since` 的至多 `limit` 行（按 seq 升序）；`lastSeq` 为本批最大 seq（无行 0）；A 合并后把本地 `sync_peers[B].recv_seq` 推进到它。 |
 
 - 错误体为不加密的小 JSON `{ "error": "..." }`：`401 NOT_PAIRED / PAIR_REJECTED / STALE / BAD_ENVELOPE`、`403 PEER_LIMIT`、`409 INCOMPATIBLE / PAIRING_BUSY`、`413 PAYLOAD_TOO_LARGE`、`422 SYNC_FAILED`、`500 INTERNAL`。
-- 一次同步会话（发起方 A 执行）固定顺序：
+- **以下会话只由手机端（A）发起，桌面端（B）仅应答；桌面端不调用 `summary` / `push` / `pull` 发起请求。** 一次同步会话（A 执行）固定顺序：
   1. `POST /sync/hello` 拿 B 已收到的 A 游标（A 待发差量的起点）。
   2. `POST /sync/summary` 拿 B 的待发量（`since` = A 的 `sync_peers[B].recv_seq`）；A 算自己待发量；合计 > `LARGE_SYNC_BYTES` 返回预览请前端确认（D7），未确认不调用 `push/pull`。
   3. 分批 `POST /sync/push` 直到 A 待发差量发完（每批按 `seq` 升序取）。
   4. 循环 `POST /sync/pull` 直到返回空行；A 每批在同一事务内合并并推进 `sync_peers[B].recv_seq`。
   5. B 在每次成功处理 `push`/`pull` 时更新 `last_synced_at`；A 在 `run_sync` 结束时更新。
-- 鉴权：每端最多一个对端，B 用唯一对端密钥解密；`hello` 已带发起方 `deviceId`，会话内绑定该对端，其他设备 `hello` 得 `403 PEER_LIMIT` 或 `401 NOT_PAIRED`。发起方用 `reqwest` POST，单请求超时 30 秒；单批失败即中止本次同步，已提交批次保留。
+- 鉴权：每端最多一个对端，B（桌面）用唯一对端密钥解密；`hello` 已带发起方 `deviceId`，会话内绑定该对端，其他设备 `hello` 得 `403 PEER_LIMIT` 或 `401 NOT_PAIRED`。只有手机端（A）用 `reqwest` POST，单请求超时 30 秒；单批失败即中止本次同步，已提交批次保留。
 
 ### 4.5 安全边界（写进文档/界面提示）
 
@@ -205,6 +205,8 @@ CREATE TABLE IF NOT EXISTS sync_peers (
 ## 5. 命令契约
 
 沿用 `AppError { code, message }` 与 camelCase 参数/返回。
+
+**角色固定（命令注册隔离）**：桌面端只注册接收方命令 `start_sync_listen` / `stop_sync_listen` / `get_sync_state` / `submit_pair_code` / `reject_pair` / `list_conflict_copies` / `resolve_conflict_copy`；手机端只注册发起方命令 `get_sync_state` / `request_pair` / `cancel_pair` / `preview_sync` / `run_sync` / `list_conflict_copies` / `resolve_conflict_copy`。Rust 侧 `request_pair` / `cancel_pair` / `preview_sync` / `run_sync` 命令用 `#[cfg(mobile)]`（桌面端不编译/不注册），`start_sync_listen` / `stop_sync_listen` / `submit_pair_code` / `reject_pair` 用 `#[cfg(desktop)]`（手机端不编译/不注册）；两端不能调用对方命令。
 
 ```ts
 type Settings = {
@@ -218,15 +220,15 @@ type Settings = {
 | 命令 | 入参 | 出参 | 说明 |
 |---|---|---|---|
 | `get_settings` / `set_settings` | 同上 | `Settings` | 增加 `deviceName` 校验 1..=40 |
-| `start_sync_listen` | — | `{ port: number, addresses: string[] }` | 启动临时 HTTP 服务 + mDNS；已在监听复用并返回当前端口；失败 `SYNC_FAILED` |
-| `stop_sync_listen` | — | `void` | 关闭监听与 mDNS；幂等 |
+| `start_sync_listen` | — | `{ port: number, addresses: string[] }` | 仅桌面端注册。启动临时 HTTP 服务 + 注册 mDNS；已在监听复用并返回当前端口；失败 `SYNC_FAILED` |
+| `stop_sync_listen` | — | `void` | 仅桌面端注册。关闭监听与 mDNS；幂等 |
 | `get_sync_state` | — | `SyncState` | 见下；前端在同步卡可见时每 1 秒轮询 |
-| `request_pair` | `addr: string` | `{ code: string, expiresAt: string }` | 发起方：校验 `host:port`，连 `addr` 走 hello（未配对）→ `pair/start`；生成 6 位码并启动后台 1s 一次的 `pair/verify` |
-| `cancel_pair` | — | `void` | 取消本机发起/等待中的配对 |
-| `submit_pair_code` | `code: string` | `void` | 被动方确认 `pendingPair`：6 位数字；推导密钥并标记就绪；无 pending → `VALIDATION_FAILED` |
-| `reject_pair` | — | `void` | 被动方拒绝当前 `pendingPair` |
-| `preview_sync` | `addr?: string` | `SyncPreview` | 握手 + summary；省略 `addr` 用 `sync_peers.last_addr`；未配对 `SYNC_UNPAIRED`；不可达 `SYNC_UNREACHABLE`；返回 `{ peerName, outgoing: { rows, bytes }, incoming: { rows, bytes }, needsConfirm }` |
-| `run_sync` | `addr?: string, confirmed: boolean` | `SyncReport` | 执行 §4.4 全流程；`needsConfirm` 为真而 `confirmed` 为假 → `VALIDATION_FAILED`（文案「传输量较大，请先确认」）；返回 `{ applied, conflicts, outgoingRows, incomingRows }` |
+| `request_pair` | `addr: string` | `{ code: string, expiresAt: string }` | 仅手机端注册。手机发起方：校验 `host:port`，连 `addr` 走 hello（未配对）→ `pair/start`；生成 6 位码并启动后台 1s 一次的 `pair/verify` |
+| `cancel_pair` | — | `void` | 仅手机端注册。取消手机端发起/等待中的配对 |
+| `submit_pair_code` | `code: string` | `void` | 仅桌面端注册。桌面接收方确认 `pendingPair`：6 位数字；推导密钥并标记就绪；无 pending → `VALIDATION_FAILED` |
+| `reject_pair` | — | `void` | 仅桌面端注册。桌面接收方拒绝当前 `pendingPair` |
+| `preview_sync` | `addr?: string` | `SyncPreview` | 仅手机端注册。握手 + summary；省略 `addr` 用 `sync_peers.last_addr`；未配对 `SYNC_UNPAIRED`；不可达 `SYNC_UNREACHABLE`；返回 `{ peerName, outgoing: { rows, bytes }, incoming: { rows, bytes }, needsConfirm }` |
+| `run_sync` | `addr?: string, confirmed: boolean` | `SyncReport` | 仅手机端注册。执行 §4.4 全流程；`needsConfirm` 为真而 `confirmed` 为假 → `VALIDATION_FAILED`（文案「传输量较大，请先确认」）；返回 `{ applied, conflicts, outgoingRows, incomingRows }` |
 | `list_conflict_copies` | — | `ConflictCopyView[]` | 未解决副本，按 `created_at DESC` |
 | `resolve_conflict_copy` | `id, action: 'apply' \| 'dismiss'` | `void` | `apply` = 切回：把 payload 写回当前行并生成本地新版本（`version_id` 新 UUID、`base_version_id` = 当前行 `version_id`、`updated_at` = 现在、`origin_device` = 本机、`seq` = `next_seq()`）；payload 的 `deleted_at` 非空则恢复为已删除行。`dismiss` = 写 `resolved_at`。都只改本地，后续同步把新版本带给对端 |
 
@@ -236,10 +238,9 @@ type SyncState = {
   deviceName: string;
   listening: boolean;
   port: number | null;
-  addresses: string[];                 // 如 ["192.168.1.5:47821"]
-  discovered: Array<{ deviceId: string; deviceName: string; addr: string; paired: boolean }>;
+  addresses: string[];                 // 桌面端本机地址，如 ["192.168.1.5:47821"]
   peer: { deviceId: string; deviceName: string; lastAddr: string; lastSyncedAt: string | null } | null;
-  pair: {
+  pair: {                              // 仅手机端出现（桌面端恒为 null）
     role: 'initiator' | 'responder';
     state: 'waiting_code' | 'verifying' | 'paired' | 'rejected' | 'expired';
     deviceName: string;
@@ -247,7 +248,7 @@ type SyncState = {
     expiresAt: string;
     error?: string;
   } | null;
-  pendingPair: { deviceName: string; expiresAt: string } | null;  // 仅 responder
+  pendingPair: { deviceName: string; expiresAt: string } | null;  // 仅桌面端出现（手机端恒为 null）
   unresolvedConflicts: number;
 };
 
@@ -266,19 +267,16 @@ type ConflictCopyView = {
 
 ## 6. 页面与交互
 
+本节只写**桌面端（接收方）**设置卡；手机端（发起方）页面见 SPEC-009。
+
 - 设置页在「AI」卡后新增「局域网同步」卡，沿用 `settings-card` / `settings-row` / token / 2px 焦点环，不引入组件库；明暗只换配色；1000×600 无横向溢出。
 - 卡内自上而下：
   1. 设备名输入框：填入即保存（防抖 600ms + 失焦/回车），1..=40 字。
-  2. 「查找附近设备」按钮：调 `start_sync_listen` 并开始轮询；监听中显示本机地址（可点击复制）与「停止」按钮；离开设置页/切走视图时调 `stop_sync_listen`；空闲 3 分钟由后端自动停。
-  3. 发现列表：设备名 + 地址 + 已配对/未配对 + 操作（配对 / 同步）；空列表显示「未发现设备」。
-  4. 手动地址行：`host:port` 输入 + 「连接」；上次成功地址预填。
-  5. 配对区（按 `SyncState.pair` / `pendingPair`）：
-     - 发起方 `waiting_code`：大号 6 位码 + 剩余时间 + 「请让对方在它的设备上输入此码」+「取消」。
-     - 发起方 `verifying`：「等待对方确认…」+「取消」。
-     - 被动方 `pendingPair`：「<deviceName> 请求配对」+ 6 位码输入 +「确认配对」/「拒绝」；码错误原地报错并保留输入（最多 5 次）。
-     - 失败/过期：可读原因 + 重试。
-  6. 已配对对端行：设备名、上次同步时间、「立即同步」；点击先 `preview_sync`，`needsConfirm` 为真显示确认条「本次将传输约 X 条 / X KB，继续？」+「开始同步 / 取消」，确认后 `run_sync(confirmed=true)`，否则 `run_sync(confirmed=false)`；执行中按钮禁用显示「同步中…」；成功显示「已合并 N 条，冲突 M 条」；失败保留上次结果并显示可读错误（不自动重试）。
-  7. 「冲突副本」区（`unresolvedConflicts > 0` 时显示）：每条显示 `label`、`content`（过长截断可展开）、`createdAt`、「设为当前」（`apply`）与「忽略」（`dismiss`）；操作后原地刷新列表与状态。空态隐藏该区。
+  2. 「开启接收」按钮：调 `start_sync_listen` 并开始轮询；监听中按钮变「停止接收」，显示本机地址（可点击复制）与「等待手机端发起配对或同步；同步只能由手机发起」提示；离开设置页/切走视图时调 `stop_sync_listen`；空闲 3 分钟由后端自动停。**不提供发现列表、对端地址输入、发起配对、立即同步或大传输确认。**
+  3. 配对区（按 `pendingPair`）：显示「<deviceName> 请求配对」+ 6 位码输入 +「确认配对」/「拒绝」；码错误原地报错并保留输入（最多 5 次）。手机端 `waiting_code` / `verifying` 状态不显示在桌面。
+  4. 已配对对端信息：设备名、上次同步时间与提示「同步由手机端发起」；不提供「立即同步」按钮，不调用 `preview_sync` / `run_sync`。
+  5. 手机端完成同步后，轮询发现 `peer.lastSyncedAt` 变化时显示「已收到手机端同步」；离开设置页时自动停止监听并刷新当前日期（`get_entry`），避免界面保留同步前旧正文。
+  6. 「冲突副本」区（`unresolvedConflicts > 0` 时显示）：每条显示 `label`、`content`（过长截断可展开）、`createdAt`、「设为当前」（`apply`）与「忽略」（`dismiss`）；操作后原地刷新列表与状态。空态隐藏该区。
 - 同步卡可见时每 1 秒轮询 `get_sync_state`（不可见/离开即停）；不新增事件通道。
 - 同步过程不把正文写进日志或界面提示。
 
@@ -298,11 +296,11 @@ type ConflictCopyView = {
 - 差量与游标：只发 `origin_device = 本机 AND seq > 游标`；不回传对端行；200 行/1 MiB 分批边界；批次中途失败回滚且游标不动；重跑幂等（第二轮 0 行）；两台内存库互同步后集合一致。
 - 顺序与外键：批次内父行先于子行；缺父行整批拒绝。
 - 配对与加密：Argon2id 派生两端一致（deviceId 顺序无关）；错码拒绝；5 次作废；5 分钟过期；信封往返；篡改/错密钥/过期 `ts` 拒绝；nonce 不复用。
-- `preview_sync` 行数/字节估算与 `needsConfirm` 阈值；`run_sync` 未确认大传输拒绝。
+- `preview_sync` 行数/字节估算与 `needsConfirm` 阈值；`run_sync` 未确认大传输拒绝（移动端发起方逻辑；Rust 单测双库验证协议，不代表桌面端暴露发起命令）。
 - `resolve_conflict_copy` 的 `apply`/`dismiss` 后版本字段正确（新 `version_id`/`base_version_id`/本地 `seq`）。
-- 集成（临时数据目录 ×2 + 回环随机端口）：完整配对 → 双方新增/修改/软删/并发冲突 → 两库收敛、游标推进、二次同步 0 变化；不可达 `SYNC_UNREACHABLE`；版本不匹配 `SYNC_INCOMPATIBLE`。
-- 浏览器 mock 页 `/tests/sync-card.html`（1000×600 明暗）：未发现设备、手输地址、发起配对码倒计时、被动方输码与错码、大传输确认、同步成功/失败、冲突副本列表与设为当前/忽略；标题 `PASS` 方算通过。
-- 双设备人工验收：同一局域网两台设备配对 → 同步 → 改记录/删记录再同步 → 冲突 → 断网重试；mDNS 被拦时用手动地址。
+- 集成（临时数据目录 ×2 + 回环随机端口；A=发起方、B=接收方）：完整配对 → 双方新增/修改/软删/并发冲突 → 两库收敛、游标推进、二次同步 0 变化；不可达 `SYNC_UNREACHABLE`；版本不匹配 `SYNC_INCOMPATIBLE`。
+- 浏览器 mock 页 `/tests/sync-card.html`（1000×600 明暗）：桌面端只有开启接收/停止接收、本机地址、待确认配对输入与错码、手机端完成后对端上次同步时间与冲突副本切回、离开设置页刷新当前日期并停止监听；并断言桌面端不调用 `request_pair` / `cancel_pair` / `preview_sync` / `run_sync`；标题 `PASS` 方算通过。
+- 双设备人工验收：桌面开启接收并显示本机地址 → 手机输入地址发起配对（手机显示 6 位码，桌面输入确认）→ 手机点立即同步 → 桌面今天页与冲突副本更新 → 改/删记录后再由手机同步 → 冲突 → 断网重试。
 
 ### 已知限制
 
@@ -310,7 +308,7 @@ type ConflictCopyView = {
 - 无 TLS/证书固定；仅应用层加密。
 - 仅支持一台对端（两台设备）；未做软删除 12 个月物理清理（留待后续）。
 - `plan_days` 不同步、计划继承只在桌面执行（D8）；若将来支持两台桌面同时各自首次初始化同一天计划，需另定规则。
-- Windows 防火墙可能拦截入站监听；首次需允许应用通过防火墙，失败给可读提示且仍可作发起方连对端。
+- Windows 防火墙可能拦截入站监听；首次需允许应用通过防火墙，失败时手机端显示可读连接错误，需检查桌面是否开启接收、地址与网络。
 - 手机覆盖电脑正文导致 AI 任务 `stale` 的重新校验仍发生在电脑端下次 `save_entry`（沿用现有规则），同步本身不校验任务。
 
 ## 8. 依赖（需用户批准后再改 `Cargo.toml`）
@@ -319,7 +317,7 @@ type ConflictCopyView = {
 |---|---|---|
 | `axum` | 临时同步 HTTP 服务 | 与 Tauri 同进程，仅同步会话监听 |
 | `tokio` | 异步运行时/监听/定时 | 最小 features：`rt-multi-thread`、`net`、`time`、`sync`；版本批准时锁定 |
-| `mdns-sd` | 局域网服务发现 | 广播 + 浏览 `_tidelog._tcp.local.`；失败走手动地址 |
+| `mdns-sd` | 局域网服务元数据 | 桌面端监听时注册 `_tidelog._tcp.local.`；首版不浏览/不自动发现，手机手输地址 |
 | `argon2` | 配对码派生密钥 | Argon2id，m=64 MiB、t=3、p=1，仅配对时调用 |
 | `chacha20poly1305` | XChaCha20-Poly1305 传输加密 | 32 字节密钥 + 24 字节随机 nonce |
 | `if-addrs`（或 `local-ip-address`） | 显示本机局域网地址 | 二选一；倾向 `if-addrs`（`mdns-sd` 同族依赖） |

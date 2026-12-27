@@ -38,20 +38,14 @@ import {
 } from "./api/settings";
 import { getStickyNote, openMainWindow, setStickyNote } from "./api/sticky";
 import {
-  cancelPair,
   getSyncState,
   listConflictCopies,
-  previewSync as previewSyncPlan,
   rejectPair,
-  requestPair,
   resolveConflictCopy,
-  runSync,
   startSyncListen,
   stopSyncListen,
   submitPairCode,
   type ConflictCopy,
-  type SyncDiscovered,
-  type SyncPreview,
   type SyncState,
 } from "./api/sync";
 import DatePicker from "./components/DatePicker.vue";
@@ -155,11 +149,8 @@ const syncState = ref<SyncState | null>(null);
 const syncError = ref("");
 const syncPollError = ref("");
 const syncMessage = ref("");
-const syncBusy = ref<"" | "listen" | "pair" | "sync" | "copy">("");
-const syncAddrInput = ref("");
+const syncBusy = ref<"" | "listen" | "pair" | "copy">("");
 const syncPairCodeInput = ref("");
-const syncPreview = ref<SyncPreview | null>(null);
-const syncPendingAddr = ref<string | undefined>(undefined);
 const conflicts = ref<ConflictCopy[]>([]);
 const expandedConflict = ref("");
 const deviceName = ref("");
@@ -180,6 +171,7 @@ let clockTimer: number | null = null;
 let syncPollTimer: number | null = null;
 let deviceNameTimer: number | null = null;
 let syncPolling = false;
+let seenSyncedAt: string | null | undefined = undefined;
 let lastCalendarDay = new Date().toDateString();
 let tasksEpoch = 0;
 
@@ -522,12 +514,6 @@ function formatSyncTime(raw: string): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-function formatSyncBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-}
-
 function scheduleDeviceNameSave() {
   if (deviceNameTimer !== null) window.clearTimeout(deviceNameTimer);
   deviceNameTimer = window.setTimeout(() => {
@@ -561,10 +547,16 @@ async function refreshSyncState() {
   try {
     const next = await getSyncState();
     syncState.value = next;
-    if (!syncAddrInput.value && next.peer?.lastAddr) {
-      syncAddrInput.value = next.peer.lastAddr;
-    }
     syncPollError.value = "";
+    const syncedAt = next.peer?.lastSyncedAt ?? null;
+    if (!next.peer) {
+      seenSyncedAt = undefined;
+    } else {
+      if (seenSyncedAt !== undefined && syncedAt && syncedAt !== seenSyncedAt) {
+        syncMessage.value = "已收到手机端同步";
+      }
+      seenSyncedAt = syncedAt;
+    }
     if (next.unresolvedConflicts > 0) {
       conflicts.value = await listConflictCopies();
     } else {
@@ -581,7 +573,7 @@ async function refreshSyncState() {
 async function enterSyncCard() {
   syncError.value = "";
   syncMessage.value = "";
-  syncPreview.value = null;
+  seenSyncedAt = undefined;
   try {
     const settings = await getSettings();
     if (typeof settings.deviceName === "string") {
@@ -610,15 +602,14 @@ async function leaveSyncCard() {
       // 离开设置页时关闭监听失败不阻塞页面切换。
     }
   }
+  await refreshEntryAfterSync();
   syncState.value = null;
-  syncPreview.value = null;
-  syncPendingAddr.value = undefined;
-  syncAddrInput.value = "";
   syncPairCodeInput.value = "";
   expandedConflict.value = "";
   syncError.value = "";
   syncPollError.value = "";
   syncMessage.value = "";
+  seenSyncedAt = undefined;
 }
 
 async function refreshEntryAfterSync() {
@@ -633,8 +624,8 @@ async function startListening() {
   try {
     const started = await startSyncListen();
     syncMessage.value = started.addresses.length
-      ? `正在监听：${started.addresses.join("、")}`
-      : `正在监听端口 ${started.port}`;
+      ? `正在接收，请在手机端输入：${started.addresses.join("、")}`
+      : `正在接收端口 ${started.port}`;
     await refreshSyncState();
   } catch (error) {
     syncError.value = errorMessage(error);
@@ -648,7 +639,7 @@ async function stopListening() {
   syncBusy.value = "listen";
   try {
     await stopSyncListen();
-    syncMessage.value = "已停止查找";
+    syncMessage.value = "已停止接收";
     await refreshSyncState();
   } catch (error) {
     syncError.value = errorMessage(error);
@@ -663,41 +654,6 @@ async function copyAddress(addr: string) {
     syncMessage.value = `已复制 ${addr}`;
   } catch {
     syncMessage.value = addr;
-  }
-}
-
-async function startPairing(addr: string) {
-  const target = addr.trim();
-  if (!target) {
-    syncError.value = "请输入对方地址（IP:端口）";
-    return;
-  }
-  syncError.value = "";
-  syncMessage.value = "";
-  syncPreview.value = null;
-  syncBusy.value = "pair";
-  try {
-    await requestPair(target);
-    syncMessage.value = "已生成配对码，请在对方设备上输入";
-    await refreshSyncState();
-  } catch (error) {
-    syncError.value = errorMessage(error);
-  } finally {
-    syncBusy.value = "";
-  }
-}
-
-async function cancelPairing() {
-  syncError.value = "";
-  syncBusy.value = "pair";
-  try {
-    await cancelPair();
-    syncMessage.value = "";
-    await refreshSyncState();
-  } catch (error) {
-    syncError.value = errorMessage(error);
-  } finally {
-    syncBusy.value = "";
   }
 }
 
@@ -733,78 +689,6 @@ async function rejectPendingPair() {
   } finally {
     syncBusy.value = "";
   }
-}
-
-function handleManualConnect() {
-  const addr = syncAddrInput.value.trim();
-  if (!addr) {
-    syncError.value = "请输入对方地址（IP:端口）";
-    return;
-  }
-  if (syncState.value?.peer) {
-    void syncNow(addr);
-  } else {
-    void startPairing(addr);
-  }
-}
-
-function togglePairingForDevice(device: SyncDiscovered) {
-  syncAddrInput.value = device.addr;
-  if (device.paired) {
-    void syncNow(device.addr);
-  } else {
-    void startPairing(device.addr);
-  }
-}
-
-async function performSync(addr: string | undefined, confirmed: boolean) {
-  const report = await runSync(addr, confirmed);
-  syncPreview.value = null;
-  syncPendingAddr.value = undefined;
-  syncMessage.value = `已合并 ${report.applied} 条，冲突 ${report.conflicts} 条`;
-  await refreshSyncState();
-  await refreshEntryAfterSync();
-}
-
-async function syncNow(addr?: string) {
-  if (syncBusy.value) return;
-  syncError.value = "";
-  syncMessage.value = "";
-  syncPreview.value = null;
-  syncBusy.value = "sync";
-  try {
-    const plan = await previewSyncPlan(addr);
-    if (plan.needsConfirm) {
-      syncPreview.value = plan;
-      syncPendingAddr.value = addr;
-      return;
-    }
-    await performSync(addr, false);
-  } catch (error) {
-    syncError.value = errorMessage(error);
-  } finally {
-    syncBusy.value = "";
-  }
-}
-
-async function confirmLargeSync() {
-  if (syncBusy.value) return;
-  const addr = syncPendingAddr.value;
-  syncError.value = "";
-  syncMessage.value = "";
-  syncBusy.value = "sync";
-  try {
-    await performSync(addr, true);
-  } catch (error) {
-    syncError.value = errorMessage(error);
-  } finally {
-    syncBusy.value = "";
-  }
-}
-
-function cancelPreview() {
-  syncPreview.value = null;
-  syncPendingAddr.value = undefined;
 }
 
 async function resolveCopy(id: string, action: "apply" | "dismiss") {
@@ -1458,7 +1342,6 @@ watch(view, (next, prev) => {
           </button>
         </div>
         <nav class="nav" aria-label="主导航">
-          <span class="nav-label">记录</span>
           <button
             class="nav-item"
             type="button"
@@ -1958,108 +1841,31 @@ watch(view, (next, prev) => {
                   :disabled="syncBusy !== ''"
                   @click="syncState?.listening ? stopListening() : startListening()"
                 >
-                  {{ syncState?.listening ? "停止查找" : "查找附近设备" }}
+                  {{ syncState?.listening ? "停止接收" : "开启接收" }}
                 </button>
               </div>
-              <div v-if="syncState?.listening" class="sync-addresses">
-                <span class="settings-hint">本机地址（点击复制）：</span>
-                <button
-                  v-for="addr in syncState.addresses"
-                  :key="addr"
-                  type="button"
-                  class="sync-addr"
-                  @click="copyAddress(addr)"
-                >
-                  {{ addr }}
-                </button>
-                <span v-if="syncState.addresses.length === 0" class="settings-hint">
-                  未获取到局域网地址，请让对面输入本机端口 {{ syncState.port }}
-                </span>
-              </div>
-              <ul v-if="syncState && syncState.discovered.length" class="sync-device-list">
-                <li v-for="device in syncState.discovered" :key="device.deviceId">
-                  <div class="settings-copy">
-                    <span class="settings-name">{{ device.deviceName }}</span>
-                    <span class="settings-hint">{{ device.addr }}</span>
-                  </div>
-                  <button
-                    type="button"
-                    class="sync-btn"
-                    :disabled="syncBusy !== ''"
-                    @click="togglePairingForDevice(device)"
-                  >
-                    {{ device.paired ? "同步" : "配对" }}
-                  </button>
-                </li>
-              </ul>
-              <p
-                v-else-if="syncState?.listening"
-                class="settings-hint sync-empty"
-              >
-                未发现设备。可以让对方输入本机地址，或在下方输入对方地址手动连接。
+              <p v-if="!syncState?.listening" class="settings-hint sync-empty">
+                桌面只接收手机发起的同步：开启后把本机地址输入手机端，由手机发起配对与同步。
               </p>
-              <div class="sync-addr-row">
-                <input
-                  v-model="syncAddrInput"
-                  class="settings-input"
-                  type="text"
-                  placeholder="对方地址，如 192.168.1.5:47821"
-                  aria-label="对方地址"
-                  @keydown.enter.prevent="handleManualConnect"
-                />
-                <button
-                  type="button"
-                  class="sync-btn"
-                  :disabled="syncBusy !== ''"
-                  @click="handleManualConnect"
-                >
-                  连接
-                </button>
-              </div>
-            </div>
-
-            <div
-              v-if="syncState?.pair && syncState.pair.role === 'initiator'"
-              class="sync-panel"
-            >
-              <template v-if="syncState.pair.state === 'waiting_code'">
-                <div class="settings-copy">
-                  <span class="settings-name">与 {{ syncState.pair.deviceName }} 配对</span>
-                  <span class="sync-pair-code" aria-label="配对码">{{ syncState.pair.code }}</span>
-                  <span class="settings-hint">
-                    请让对方在它的设备上输入此配对码；5 分钟内有效，连续 5 次错误作废。
+              <template v-else>
+                <div class="sync-addresses">
+                  <span class="settings-hint">本机地址（在手机上输入，点击复制）：</span>
+                  <button
+                    v-for="addr in syncState.addresses"
+                    :key="addr"
+                    type="button"
+                    class="sync-addr"
+                    @click="copyAddress(addr)"
+                  >
+                    {{ addr }}
+                  </button>
+                  <span v-if="syncState.addresses.length === 0" class="settings-hint">
+                    未获取到局域网地址，请让手机输入本机端口 {{ syncState.port }}
                   </span>
                 </div>
-                <div class="sync-buttons">
-                  <button
-                    type="button"
-                    class="sync-btn ghost"
-                    :disabled="syncBusy !== ''"
-                    @click="cancelPairing"
-                  >
-                    取消
-                  </button>
-                </div>
-              </template>
-              <template v-else-if="syncState.pair.state === 'paired'">
-                <p class="sync-ok" role="status">
-                  已与 {{ syncState.pair.deviceName }} 配对成功，可以立即同步。
+                <p class="settings-hint sync-empty">
+                  等待手机端发起配对或同步；同步只能由手机发起。
                 </p>
-              </template>
-              <template v-else>
-                <p class="settings-error" role="status">
-                  {{ syncState.pair.error || (syncState.pair.state === "expired" ? "配对码已过期，请重新发起" : "配对失败") }}
-                </p>
-                <div class="sync-buttons">
-                  <button
-                    type="button"
-                    class="sync-btn ghost"
-                    :disabled="syncBusy !== ''"
-                    @click="cancelPairing"
-                  >
-                    关闭
-                  </button>
-                </div>
               </template>
             </div>
 
@@ -2069,7 +1875,7 @@ watch(view, (next, prev) => {
                   {{ syncState.pendingPair.deviceName }} 请求配对
                 </span>
                 <span class="settings-hint">
-                  在对方屏幕查看 6 位配对码并输入确认。
+                  在手机屏幕查看 6 位配对码并输入确认。
                 </span>
               </div>
               <div class="sync-addr-row">
@@ -2103,45 +1909,11 @@ watch(view, (next, prev) => {
             </div>
 
             <div v-if="syncState?.peer" class="sync-panel">
-              <div class="settings-row">
-                <div class="settings-copy">
-                  <span class="settings-name">{{ syncState.peer.deviceName }}</span>
-                  <span class="settings-hint">
-                    上次同步：{{ syncState.peer.lastSyncedAt ? formatSyncTime(syncState.peer.lastSyncedAt) : "尚未同步" }}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  class="sync-btn"
-                  :disabled="syncBusy !== ''"
-                  @click="syncNow(undefined)"
-                >
-                  {{ syncBusy === "sync" ? "同步中…" : "立即同步" }}
-                </button>
-              </div>
-              <div v-if="syncPreview" class="sync-confirm">
-                <p class="settings-hint">
-                  本次将传输约 {{ syncPreview.outgoing.rows + syncPreview.incoming.rows }} 条 /
-                  {{ formatSyncBytes(syncPreview.outgoing.bytes + syncPreview.incoming.bytes) }}，继续？
-                </p>
-                <div class="sync-buttons">
-                  <button
-                    type="button"
-                    class="sync-btn"
-                    :disabled="syncBusy !== ''"
-                    @click="confirmLargeSync"
-                  >
-                    开始同步
-                  </button>
-                  <button
-                    type="button"
-                    class="sync-btn ghost"
-                    :disabled="syncBusy !== ''"
-                    @click="cancelPreview"
-                  >
-                    取消
-                  </button>
-                </div>
+              <div class="settings-copy">
+                <span class="settings-name">{{ syncState.peer.deviceName }}</span>
+                <span class="settings-hint">
+                  上次同步：{{ syncState.peer.lastSyncedAt ? formatSyncTime(syncState.peer.lastSyncedAt) : "尚未同步" }}；同步由手机端发起
+                </span>
               </div>
             </div>
 
@@ -2513,12 +2285,6 @@ watch(view, (next, prev) => {
   flex-direction: column;
   gap: 3px;
 }
-.nav-label {
-  font-size: var(--text-small);
-  color: var(--muted);
-  padding: 6px 10px;
-  font-weight: 500;
-}
 .nav-item {
   display: flex;
   align-items: center;
@@ -2561,7 +2327,7 @@ watch(view, (next, prev) => {
   align-items: center;
   justify-content: space-between;
   padding-left: 8px;
-  margin-bottom: 6px;
+  margin-bottom: 16px;
 }
 .side-brand {
   display: flex;
@@ -2590,7 +2356,6 @@ watch(view, (next, prev) => {
 }
 .shell.collapsed .side-brand { display: none; }
 .shell.collapsed .sidebar { padding-left: 10px; padding-right: 10px; }
-.shell.collapsed .nav-label { display: none; }
 .shell.collapsed .nav-text { display: none; }
 .shell.collapsed .nav-item {
   width: 44px;
@@ -3085,24 +2850,6 @@ html[data-theme="dark"] .task-error { color: #ff8a80; }
   font-size: var(--text-small);
   cursor: pointer;
 }
-.sync-device-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.sync-device-list li {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 10px 12px;
-  border: 1px solid var(--line-soft);
-  border-radius: var(--r-md);
-  background: var(--surface);
-}
 .sync-empty { margin: 0; }
 .sync-addr-row {
   display: flex;
@@ -3110,28 +2857,11 @@ html[data-theme="dark"] .task-error { color: #ff8a80; }
   gap: 8px;
 }
 .sync-addr-row .settings-input { flex: 1; min-width: 0; }
-.sync-pair-code {
-  font-family: var(--font-mono);
-  font-size: 38px;
-  line-height: 1.1;
-  letter-spacing: 0.18em;
-  color: var(--ink);
-  margin: 4px 0;
-}
 .sync-ok {
   margin: 12px 0 0;
   color: var(--ok);
   font-size: var(--text-small);
   line-height: 1.6;
-}
-.sync-confirm {
-  padding: 12px;
-  border: 1px solid var(--line-soft);
-  border-radius: var(--r-md);
-  background: var(--surface);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
 }
 .sync-conflict {
   padding: 12px;

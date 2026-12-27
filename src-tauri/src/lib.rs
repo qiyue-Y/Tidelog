@@ -1,14 +1,18 @@
+#[cfg(desktop)]
 mod ai;
 mod commands;
 mod db;
 mod domain;
+#[cfg(desktop)]
 mod secrets;
 mod sync;
 
 use std::path::PathBuf;
 
+use tauri::Manager;
+#[cfg(desktop)]
 use tauri::{
-    Emitter, Manager,
+    Emitter,
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
 };
@@ -20,6 +24,7 @@ fn ping() -> String {
     "pong".to_string()
 }
 
+#[cfg(desktop)]
 fn show_main_window(app: &tauri::AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.unminimize();
@@ -34,12 +39,14 @@ fn show_main_window(app: &tauri::AppHandle) {
     });
 }
 
+#[cfg(desktop)]
 fn request_tray_quit(app: &tauri::AppHandle) {
     if app.emit("tray-exit-requested", ()).is_err() {
         app.exit(0);
     }
 }
 
+#[cfg(desktop)]
 fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
     let show = MenuItem::with_id(app, "show", "显示 Tidelog", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "退出 Tidelog", true, None::<&str>)?;
@@ -83,61 +90,29 @@ pub fn run() {
         }));
     }
 
-    builder = builder.on_window_event(|window, event| {
-        if window.label() == "main" {
-            match event {
-                tauri::WindowEvent::Destroyed => window.app_handle().exit(0),
-                tauri::WindowEvent::Resized(_) | tauri::WindowEvent::Focused(_) => {
-                    let app = window.app_handle().clone();
-                    tauri::async_runtime::spawn(async move {
-                        if let Err(error) = commands::sticky::sync_visibility(&app) {
-                            eprintln!("任务便签同步失败: {error}");
-                        }
-                    });
-                }
-                _ => {}
-            }
-        }
-    });
-
-    builder
-        .setup(|app| -> Result<(), Box<dyn std::error::Error>> {
-            let data_dir = match std::env::var_os("TIDELOG_DATA_DIR") {
-                Some(path) => PathBuf::from(path),
-                None => app.path().app_local_data_dir()?,
-            };
-            std::fs::create_dir_all(&data_dir)?;
-            secrets::init(data_dir.clone());
-            let db = Db::open(data_dir.join(DB_FILE_NAME))?;
-            let sync_runtime = sync::runtime::SyncRuntime::new(db.clone(), data_dir.clone());
-            app.manage(db);
-            app.manage(sync_runtime);
-            setup_tray(app)?;
-
-            let start_hidden = std::env::args().any(|arg| arg == "--hidden");
-            if start_hidden {
-                if let Some(main) = app.get_webview_window("main") {
-                    let _ = main.hide();
-                }
-                let handle = app.handle().clone();
-                tauri::async_runtime::spawn(async move {
-                    if let Err(error) = commands::sticky::sync_visibility(&handle) {
-                        eprintln!("任务便签同步失败: {error}");
+    #[cfg(desktop)]
+    {
+        builder = builder.on_window_event(|window, event| {
+            if window.label() == "main" {
+                match event {
+                    tauri::WindowEvent::Destroyed => window.app_handle().exit(0),
+                    tauri::WindowEvent::Resized(_) | tauri::WindowEvent::Focused(_) => {
+                        let app = window.app_handle().clone();
+                        tauri::async_runtime::spawn(async move {
+                            if let Err(error) = commands::sticky::sync_visibility(&app) {
+                                eprintln!("任务便签同步失败: {error}");
+                            }
+                        });
                     }
-                });
-            } else {
-                let handle = app.handle().clone();
-                tauri::async_runtime::spawn(async move {
-                    if let Some(main) = handle.get_webview_window("main") {
-                        let _ = main.unminimize();
-                        let _ = main.show();
-                        let _ = main.set_focus();
-                    }
-                });
+                    _ => {}
+                }
             }
-            Ok(())
-        })
-        .invoke_handler(tauri::generate_handler![
+        });
+    }
+
+    #[cfg(desktop)]
+    {
+        builder = builder.invoke_handler(tauri::generate_handler![
             ping,
             commands::entries::get_logical_date,
             commands::entries::get_entry,
@@ -188,15 +163,85 @@ pub fn run() {
             commands::sync::start_sync_listen,
             commands::sync::stop_sync_listen,
             commands::sync::get_sync_state,
-            commands::sync::request_pair,
-            commands::sync::cancel_pair,
             commands::sync::submit_pair_code,
             commands::sync::reject_pair,
+            commands::sync::list_conflict_copies,
+            commands::sync::resolve_conflict_copy
+        ]);
+    }
+
+    #[cfg(mobile)]
+    {
+        builder = builder.invoke_handler(tauri::generate_handler![
+            ping,
+            commands::entries::get_logical_date,
+            commands::entries::get_entry,
+            commands::entries::save_entry,
+            commands::week::get_week,
+            commands::settings::get_settings,
+            commands::settings::set_settings,
+            commands::sync::get_sync_state,
+            commands::sync::request_pair,
+            commands::sync::cancel_pair,
             commands::sync::preview_sync,
             commands::sync::run_sync,
             commands::sync::list_conflict_copies,
             commands::sync::resolve_conflict_copy
-        ])
+        ]);
+    }
+
+    builder = builder.setup(|app| -> Result<(), Box<dyn std::error::Error>> {
+        let data_dir = {
+            #[cfg(desktop)]
+            {
+                match std::env::var_os("TIDELOG_DATA_DIR") {
+                    Some(path) => PathBuf::from(path),
+                    None => app.path().app_local_data_dir()?,
+                }
+            }
+            #[cfg(mobile)]
+            {
+                app.path().app_local_data_dir()?
+            }
+        };
+        std::fs::create_dir_all(&data_dir)?;
+        #[cfg(desktop)]
+        secrets::init(data_dir.clone());
+        let db = Db::open(data_dir.join(DB_FILE_NAME))?;
+        let sync_runtime = sync::runtime::SyncRuntime::new(db.clone(), data_dir.clone());
+        app.manage(db);
+        app.manage(sync_runtime);
+
+        #[cfg(desktop)]
+        {
+            setup_tray(app)?;
+
+            let start_hidden = std::env::args().any(|arg| arg == "--hidden");
+            if start_hidden {
+                if let Some(main) = app.get_webview_window("main") {
+                    let _ = main.hide();
+                }
+                let handle = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Err(error) = commands::sticky::sync_visibility(&handle) {
+                        eprintln!("任务便签同步失败: {error}");
+                    }
+                });
+            } else {
+                let handle = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Some(main) = handle.get_webview_window("main") {
+                        let _ = main.unminimize();
+                        let _ = main.show();
+                        let _ = main.set_focus();
+                    }
+                });
+            }
+        }
+        Ok(())
+    });
+
+    builder
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

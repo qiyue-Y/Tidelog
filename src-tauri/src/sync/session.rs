@@ -585,6 +585,7 @@ pub async fn request_pair(inner: &Arc<Inner>, addr: &str) -> Result<PairStartVie
     })
 }
 
+#[cfg_attr(not(mobile), allow(dead_code))]
 pub fn cancel_pair(inner: &Arc<Inner>) -> Result<(), AppError> {
     inner.set_initiator(None);
     inner.set_pending_pair(None);

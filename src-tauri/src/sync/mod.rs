@@ -1,3 +1,7 @@
+// 同步模块保留发起方（手机）与接收方（桌面）的共享协议代码，各端只暴露自己角色的命令；
+// 另一侧实现仅供测试使用，非测试构建抑制对应 dead_code 告警。
+#![cfg_attr(not(all(desktop, test)), allow(dead_code))]
+
 pub mod crypto;
 pub mod keys;
 pub mod merge;

@@ -6,6 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "vue-tsc --noEmit && vite build",
+    "dev:android": "vite --mode android",
+    "build:android": "vue-tsc --noEmit && vite build --mode android",
     "preview": "vite preview",
     "tauri": "tauri",
     "test": "vitest run",

@@ -42,7 +42,6 @@ pub struct Inner {
 #[derive(Default)]
 struct RuntimeState {
     listening: Option<ListenerHandle>,
-    discovered: HashMap<String, DiscoveredDevice>,
     pending_pair: Option<PendingPair>,
     initiator: Option<InitiatorState>,
 }
@@ -52,13 +51,6 @@ struct ListenerHandle {
     shutdown: Option<tokio::sync::oneshot::Sender<()>>,
     mdns: Option<mdns_sd::ServiceDaemon>,
     last_activity: Instant,
-}
-
-#[derive(Clone)]
-pub struct DiscoveredDevice {
-    pub device_id: String,
-    pub device_name: String,
-    pub addr: String,
 }
 
 pub struct PendingPair {
@@ -124,22 +116,12 @@ pub struct PendingPairView {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct DiscoveredView {
-    pub device_id: String,
-    pub device_name: String,
-    pub addr: String,
-    pub paired: bool,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
 pub struct SyncStateView {
     pub device_id: String,
     pub device_name: String,
     pub listening: bool,
     pub port: Option<u16>,
     pub addresses: Vec<String>,
-    pub discovered: Vec<DiscoveredView>,
     pub peer: Option<PeerView>,
     pub pair: Option<PairView>,
     pub pending_pair: Option<PendingPairView>,
@@ -190,21 +172,6 @@ impl Inner {
         }
     }
 
-    fn upsert_discovered(&self, device_id: String, device_name: String, addr: String) {
-        self.state().discovered.insert(
-            device_id.clone(),
-            DiscoveredDevice {
-                device_id,
-                device_name,
-                addr,
-            },
-        );
-    }
-
-    pub fn clear_discovered(&self) {
-        self.state().discovered.clear();
-    }
-
     pub fn listening_port(&self) -> Option<u16> {
         self.state()
             .listening
@@ -219,7 +186,6 @@ impl Inner {
         mdns: Option<mdns_sd::ServiceDaemon>,
     ) {
         let mut state = self.state();
-        state.discovered.clear();
         state.listening = Some(ListenerHandle {
             port,
             shutdown: Some(shutdown),
@@ -238,27 +204,22 @@ impl Inner {
                 let _ = mdns.shutdown();
             }
         }
-        self.clear_discovered();
     }
 
     pub fn on_serve_end(&self, port: u16) {
-        let should_clear = {
+        let mdns = {
             let mut state = self.state();
             if state.listening.as_ref().map(|listener| listener.port) == Some(port) {
-                if let Some(mdns) = state
+                state
                     .listening
                     .take()
                     .and_then(|mut listener| listener.mdns.take())
-                {
-                    let _ = mdns.shutdown();
-                }
-                true
             } else {
-                false
+                None
             }
         };
-        if should_clear {
-            self.clear_discovered();
+        if let Some(mdns) = mdns {
+            let _ = mdns.shutdown();
         }
     }
 
@@ -283,7 +244,6 @@ impl Inner {
                 let _ = mdns.shutdown();
             }
         }
-        state.discovered.clear();
         true
     }
 
@@ -338,30 +298,14 @@ impl Inner {
     pub fn snapshot_state(&self) -> SyncStateView {
         let device_id = self.local_device_id().unwrap_or_default();
         let device_name = self.local_device_name().unwrap_or_default();
-        let (listening, port, discovered) = {
+        let (listening, port) = {
             let state = self.state();
             let listening = state.listening.is_some();
             let port = state.listening.as_ref().map(|listener| listener.port);
-            let discovered = state
-                .discovered
-                .values()
-                .cloned()
-                .map(|item| (item.device_id, item.device_name, item.addr))
-                .collect::<Vec<_>>();
-            (listening, port, discovered)
+            (listening, port)
         };
         let addresses = port.map(local_addresses).unwrap_or_default();
         let peer = super::store::get_peer(&self.db).ok().flatten();
-        let paired_id = peer.as_ref().map(|row| row.device_id.clone());
-        let discovered = discovered
-            .into_iter()
-            .map(|(device_id, device_name, addr)| DiscoveredView {
-                paired: paired_id.as_deref() == Some(device_id.as_str()),
-                device_id,
-                device_name,
-                addr,
-            })
-            .collect();
         let pair = {
             let state = self.state();
             match state.initiator.as_ref() {
@@ -405,7 +349,6 @@ impl Inner {
             listening,
             port,
             addresses,
-            discovered,
             peer: peer.map(|row| PeerView {
                 device_id: row.device_id,
                 device_name: row.device_name,
@@ -479,39 +422,6 @@ fn start_mdns(inner: &Arc<Inner>, port: u16) -> Option<mdns_sd::ServiceDaemon> {
         let _ = daemon.shutdown();
         return None;
     }
-    let receiver = match daemon.browse(SERVICE_TYPE) {
-        Ok(receiver) => receiver,
-        Err(error) => {
-            eprintln!("mDNS 浏览失败：{error}");
-            return Some(daemon);
-        }
-    };
-    let inner_clone = inner.clone();
-    let own_id = device_id;
-    std::thread::spawn(move || {
-        while let Ok(event) = receiver.recv() {
-            if let mdns_sd::ServiceEvent::ServiceResolved(resolved) = event {
-                let Some(device_id) = resolved.get_property_val_str("deviceId") else {
-                    continue;
-                };
-                if device_id == own_id {
-                    continue;
-                }
-                let Some(ip) = resolved.get_addresses_v4().into_iter().next() else {
-                    continue;
-                };
-                let device_name = resolved
-                    .get_property_val_str("deviceName")
-                    .unwrap_or("未命名设备")
-                    .to_string();
-                inner_clone.upsert_discovered(
-                    device_id.to_string(),
-                    device_name,
-                    format!("{ip}:{}", resolved.get_port()),
-                );
-            }
-        }
-    });
     Some(daemon)
 }
 

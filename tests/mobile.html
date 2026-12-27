@@ -1,0 +1,372 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<title>Android 端移动页面回归测试</title>
+<div id="app"></div>
+<script type="module">
+  // npm run dev 后在浏览器打开 /tests/mobile.html。只使用内存模拟数据。
+  if (window.__TAURI_INTERNALS__) throw Error("仅供普通浏览器测试");
+  const TODAY = "2026-12-25";
+  const THIS_WEEK = "2026-12-21";
+  const entries = {
+    [TODAY]: { id: `e-${TODAY}`, date: TODAY, body: "", mood: null, plan: "原计划", tasks: [] },
+  };
+  let saveFail = false;
+  let saveCalls = 0;
+  let deviceName = "我的手机";
+  let theme = "system";
+  let called = [];
+  const state = {
+    deviceId: "dev-phone",
+    deviceName: "我的手机",
+    listening: false,
+    port: null,
+    addresses: [],
+    peer: null,
+    pair: null,
+    pendingPair: null,
+    unresolvedConflicts: 0,
+  };
+  let conflicts = [];
+  let bigNext = false;
+  window.__mock = {
+    state,
+    entries,
+    setSaveFail(value) { saveFail = value; },
+    getSaveCalls() { return saveCalls; },
+    getCalled() { return called; },
+    getTheme() { return theme; },
+    getDeviceName() { return deviceName; },
+    setConflicts(list) { conflicts = list; state.unresolvedConflicts = list.length; },
+    setBig(value) { bigNext = value; },
+    setNextConflict(value) { window.__mock.nextConflict = value; },
+  };
+
+  function error(code, message) { return { code, message }; }
+  function summaryView() {
+    return {
+      id: "s-week-2026-12-21-v1",
+      kind: "week",
+      periodStart: THIS_WEEK,
+      periodEnd: "2026-12-27",
+      version: 1,
+      edited: true,
+      generatedAt: "2026-12-25T09:00:00.000Z",
+      body: {
+        did: ["推进了毕设第三章。", "和导师讨论了结构。"],
+        threadNotes: [],
+        basis: [],
+      },
+    };
+  }
+  function currentWeek() {
+    const entry = entries[TODAY];
+    return {
+      weekStart: THIS_WEEK,
+      weekEnd: "2026-12-27",
+      days: [
+        { date: "2026-12-21", state: "recorded", entryId: "e-2026-12-21", mood: 4, body: "周一写完了综述", tasks: [{ id: "t1", date: "2026-12-21", text: "跑通实验脚本", source: "ai", stale: true, threadId: null }] },
+        { date: "2026-12-22", state: "tasks_only", entryId: "e-2026-12-22", mood: null, body: "", tasks: [{ id: "t2", date: "2026-12-22", text: "整理数据", source: "manual", stale: false, threadId: null }] },
+        { date: "2026-12-23", state: "rest", entryId: "e-2026-12-23", mood: null, body: "", tasks: [] },
+        { date: "2026-12-24", state: "recorded", entryId: "e-2026-12-24", mood: 3, body: "改论文第三章，今天把实验数据重新跑了一遍，并把图表顺序调整好，准备明天和导师讨论结构；另外把参考文献格式统一了一遍，补了两段讨论。", tasks: [] },
+        { date: TODAY, state: entry.body.trim() ? "recorded" : "rest", entryId: `e-${TODAY}`, mood: entry.mood, body: entry.body, tasks: [] },
+        { date: "2026-12-26", state: "future", entryId: null, mood: null, body: "", tasks: [] },
+        { date: "2026-12-27", state: "future", entryId: null, mood: null, body: "", tasks: [] },
+      ],
+      restCount: 2,
+      threads: [{ id: "th1", name: "毕设", kind: "event", mentionCount: 3, lastDate: "2026-12-24", quotes: [] }],
+      repeatedWords: [{ word: "论文", count: 4, dates: ["2026-12-21", "2026-12-24"] }],
+      ai: { summary: summaryView() },
+    };
+  }
+  function emptyWeek(start) {
+    return {
+      weekStart: start,
+      weekEnd: "2026-12-20",
+      days: Array.from({ length: 7 }, (_, i) => ({
+        date: `2026-12-${14 + i}`, state: "rest", entryId: null, mood: null, body: "", tasks: [],
+      })),
+      restCount: 7,
+      threads: [],
+      repeatedWords: [],
+      ai: { summary: null },
+    };
+  }
+  function conflictCopy() {
+    return {
+      id: "copy-1",
+      table: "entries",
+      rowId: `e-${TODAY}`,
+      createdAt: "2026-12-25T08:00:00.000Z",
+      label: `日记 ${TODAY}`,
+      content: "电脑上的旧版本",
+      detail: "心情 4 · 有效",
+    };
+  }
+
+  window.__TAURI_INTERNALS__ = {
+    metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },
+    transformCallback: () => 1,
+    async invoke(command, args = {}) {
+      called.push([command, structuredClone(args)]);
+      switch (command) {
+        case "get_settings":
+          return { theme, aiBaseUrl: "", aiModel: "", deviceName };
+        case "set_settings":
+          if (args.settings.theme !== undefined && args.settings.theme !== null) theme = args.settings.theme;
+          if (typeof args.settings.deviceName === "string") deviceName = args.settings.deviceName;
+          return { theme, aiBaseUrl: "", aiModel: "", deviceName };
+        case "get_logical_date":
+          return { date: TODAY, weekStart: THIS_WEEK };
+        case "get_entry":
+          return structuredClone(entries[args.date] ?? null);
+        case "save_entry":
+          saveCalls += 1;
+          if (saveFail) throw error("IO_ERROR", "模拟保存失败");
+          entries[args.date] = {
+            id: `e-${args.date}`,
+            date: args.date,
+            body: args.body,
+            mood: args.mood,
+            plan: args.plan,
+            tasks: entries[args.date]?.tasks ?? [],
+          };
+          return structuredClone(entries[args.date]);
+        case "get_week":
+          if (args.weekStart === THIS_WEEK) return structuredClone(currentWeek());
+          return structuredClone(emptyWeek(args.weekStart));
+        case "get_sync_state":
+          return structuredClone(state);
+        case "request_pair":
+          state.pair = {
+            role: "initiator", state: "waiting_code", deviceName: "书房电脑", code: "135790",
+            expiresAt: "2026-12-25T09:00:00.000Z",
+          };
+          return { code: "135790", expiresAt: state.pair.expiresAt };
+        case "cancel_pair":
+          state.pair = null;
+          return undefined;
+        case "preview_sync":
+          if (!state.peer) throw error("SYNC_UNPAIRED", "尚未配对，请先完成配对");
+          if (bigNext) {
+            bigNext = false;
+            return {
+              peerName: "书房电脑",
+              outgoing: { rows: 120, bytes: 1572864 },
+              incoming: { rows: 0, bytes: 0 },
+              needsConfirm: true,
+            };
+          }
+          return {
+            peerName: "书房电脑",
+            outgoing: { rows: 3, bytes: 1200 },
+            incoming: { rows: 0, bytes: 0 },
+            needsConfirm: false,
+          };
+        case "run_sync":
+          if (!state.peer) throw error("SYNC_UNPAIRED", "尚未配对，请先完成配对");
+          state.peer.lastSyncedAt = "2026-12-25T08:30:00.000Z";
+          if (window.__mock.nextConflict) {
+            window.__mock.setConflicts([conflictCopy()]);
+            return { applied: 1, conflicts: 1, outgoingRows: 1, incomingRows: 1 };
+          }
+          return { applied: 3, conflicts: 0, outgoingRows: 3, incomingRows: 0 };
+        case "list_conflict_copies":
+          return structuredClone(conflicts);
+        case "resolve_conflict_copy":
+          conflicts = conflicts.filter(item => item.id !== args.id);
+          state.unresolvedConflicts = conflicts.length;
+          return undefined;
+        default:
+          throw error("VALIDATION_FAILED", `移动端不应调用命令 ${command}`);
+      }
+    },
+  };
+
+  const q = selector => document.querySelector(selector);
+  const all = selector => [...document.querySelectorAll(selector)];
+  const tick = () => new Promise(resolve => requestAnimationFrame(() => resolve()));
+  const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const click = async selector => { q(selector).click(); await tick(); };
+  const clickEl = async el => { el.click(); await tick(); };
+  const buttonByText = (scope, text) =>
+    [...q(scope).querySelectorAll("button")].find(b => b.textContent.trim() === text);
+  function check(ok, message) { if (!ok) throw Error(message); }
+  function inputText(selector, value) {
+    const el = q(selector);
+    el.value = value;
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+  async function waitFor(checkFn, timeout = 4000) {
+    const start = Date.now();
+    while (Date.now() - start < timeout) {
+      if (checkFn()) return true;
+      await sleep(50);
+    }
+    return false;
+  }
+
+  async function run() {
+    await import("/src/mobile-main.ts");
+    await tick(); await sleep(200);
+
+    check(q(".mobile-app"), "未渲染移动端外壳");
+    check(!q(".sidebar"), "移动端不应出现桌面侧栏");
+    check(all(".mobile-nav button").length === 3, "底部导航应有 3 项");
+    check(all(".mobile-nav button").map(b => b.textContent.trim()).join(",") === "今天,本周,设置", "底部导航文案错误");
+    check(q(".mobile-nav button[aria-current=page]")?.textContent.trim() === "今天", "默认应停留在今天页");
+    check(q(".mobile-today .m-h1")?.textContent.includes("12 月 25 日"), "今天日期错误");
+    check(!q(".mobile-today .task-card") && !q(".mobile-today .plan-card") && !q(".mobile-today textarea[disabled]"), "今天页不应包含任务/计划");
+    check(all(".mood-btn").length === 5, "应显示五档心情");
+
+    // 正文与心情自动保存（保留 plan 原值）
+    inputText(".today-body", "手机写的一句话");
+    await clickEl(all(".mood-btn")[3]);
+    const saved = await waitFor(() => entries[TODAY].body === "手机写的一句话" && entries[TODAY].mood === 4, 3000);
+    check(saved, "正文与心情未自动保存");
+    check(entries[TODAY].plan === "原计划", "保存时未保留原 plan");
+    check(saveCalls >= 1, "save_entry 未调用");
+
+    // 保存失败：显示错误并阻止离开今天页
+    window.__mock.setSaveFail(true);
+    inputText(".today-body", "第二次修改");
+    q(".today-body").dispatchEvent(new Event("blur"));
+    await waitFor(() => !!q(".mobile-today .m-error"), 1500);
+    check(q(".mobile-today .m-error")?.textContent.includes("保存失败"), "保存失败未提示");
+    await clickEl(buttonByText(".mobile-nav", "本周"));
+    await sleep(150);
+    check(q(".mobile-nav button[aria-current=page]")?.textContent.trim() === "今天", "保存失败时不应切走");
+    check(q(".mobile-today .m-error"), "保存失败错误应保留");
+    window.__mock.setSaveFail(false);
+    await clickEl(buttonByText(".mobile-today", "重试"));
+    await sleep(150);
+    check(entries[TODAY].body === "第二次修改", "重试后未保存成功");
+    check(!q(".mobile-today .m-error"), "重试成功后错误未消失");
+
+    // 切到本周页：只读四块
+    await clickEl(buttonByText(".mobile-nav", "本周"));
+    await sleep(200);
+    check(q(".mobile-week"), "本周页未渲染");
+    check(q(".mobile-week .m-h1")?.textContent.includes("12 月 21 日 – 12 月 27 日"), "周标题错误");
+    check(q(".mobile-week").innerText.includes("本周尚未结束"), "当前周未标本周尚未结束");
+    check(q(".mobile-week .summary-list")?.innerText.includes("推进了毕设第三章。"), "摘要未显示");
+    check(q(".mobile-week").innerText.includes("毕设") && q(".mobile-week").innerText.includes("提及 3 次"), "本周主题未显示");
+    check(q(".mobile-week .word-list")?.innerText.includes("论文") && q(".mobile-week .word-list")?.innerText.includes("4 次"), "反复出现的词未显示");
+    check(all(".day-card").length === 4, `每日记录卡片数量错误：${all(".day-card").length}`);
+    check(!q(".day-body"), "每日记录默认应折叠");
+    const previewText = all(".day-preview-text").find(el => el.textContent.includes("改论文第三章"));
+    check(previewText && previewText.scrollHeight > previewText.clientHeight &&
+      previewText.clientHeight <= parseFloat(getComputedStyle(previewText).lineHeight) * 2 + 1,
+      "每日记录预览未限制两行或文字溢出");
+    check(q(".week-nav [aria-label='前一周']") && q(".week-nav [aria-label='后一周']") &&
+      q(".week-meta")?.textContent.includes("2026"), "本周页头日期或翻周按钮结构错误");
+    await clickEl(all(".day-card .day-head").find(el => el.textContent.includes("展开")));
+    await sleep(100);
+    check(q(".day-body")?.textContent.includes("周一写完了综述"), "展开后正文未显示");
+    check(q(".day-tasks")?.innerText.includes("原文已修改"), "stale 任务未标原文已修改");
+    check(buttonByText(".mobile-week", "添加主题") === undefined, "移动端不应出现归线入口");
+    // 上一周空态 + 回到本周
+    await click('[aria-label="前一周"]');
+    await sleep(200);
+    check(q(".empty-week")?.innerText.includes("这周还没有记录"), "空周未显示空态");
+    await clickEl(buttonByText(".empty-week", "去写今天"));
+    await sleep(150);
+    check(q(".mobile-nav button[aria-current=page]")?.textContent.trim() === "今天", "空周去写今天未回到今天页");
+    await clickEl(buttonByText(".mobile-nav", "本周"));
+    await sleep(200);
+    check(q(".mobile-week .m-h1")?.textContent.includes("12 月 21 日"), "再次进入本周应回到当前周");
+
+    // 设置页：外观、设备名、同步
+    await clickEl(buttonByText(".mobile-nav", "设置"));
+    await sleep(200);
+    check(q(".mobile-settings"), "设置页未渲染");
+    check(q(".mobile-settings").innerText.includes("外观") && q(".mobile-settings").innerText.includes("局域网同步"), "设置分区缺失");
+    check(!q(".mobile-settings").innerText.includes("AI") && !q(".mobile-settings").innerText.includes("开机自启动"), "移动设置页不应出现 AI/启动与托盘");
+    check(all(".m-seg button").length === 3, "主题三态按钮数量错误");
+    await clickEl(buttonByText(".m-seg", "暗色"));
+    await sleep(100);
+    check(document.documentElement.dataset.theme === "dark", "切换暗色主题未生效");
+    check(theme === "dark", "主题未写入设置");
+    await clickEl(buttonByText(".m-seg", "浅色"));
+    await sleep(100);
+    check(theme === "light", "主题切回浅色未保存");
+    check(q('input[aria-label="设备名"]').value === "我的手机", "设备名未加载");
+    inputText('input[aria-label="设备名"]', "随身手机");
+    q('input[aria-label="设备名"]').dispatchEvent(new Event("change", { bubbles: true }));
+    await sleep(150);
+    check(deviceName === "随身手机", "设备名未保存");
+
+    // 手机发起配对
+    inputText('input[aria-label="电脑地址"]', "192.168.1.5:47821");
+    await clickEl(buttonByText(".mobile-settings", "连接并配对"));
+    await sleep(200);
+    check(q(".pair-code")?.textContent.trim() === "135790", "配对码未显示");
+    check(q(".mobile-settings").innerText.includes("电脑端输入"), "配对提示缺失");
+    await clickEl(buttonByText(".pair-box", "取消"));
+    await sleep(150);
+    check(!q(".pair-code"), "取消配对后配对码未消失");
+
+    // 再次发起并模拟电脑端确认（等 1 秒轮询）
+    await clickEl(buttonByText(".mobile-settings", "连接并配对"));
+    await sleep(200);
+    state.pair = {
+      role: "initiator", state: "paired", deviceName: "书房电脑",
+      expiresAt: "2026-12-25T09:00:00.000Z",
+    };
+    state.peer = {
+      deviceId: "dev-desktop", deviceName: "书房电脑", lastAddr: "192.168.1.5:47821", lastSyncedAt: null,
+    };
+    const pairedShown = await waitFor(() => q(".mobile-settings")?.innerText.includes("配对成功"), 2500);
+    check(pairedShown, "配对成功状态未刷新");
+    check(q(".mobile-settings").innerText.includes("书房电脑") && q(".mobile-settings").innerText.includes("尚未同步"), "对端信息未显示");
+
+    // 普通同步
+    await clickEl(buttonByText(".mobile-settings", "立即同步"));
+    await sleep(250);
+    check(q(".mobile-settings .m-ok")?.textContent.includes("已合并 3 条，冲突 0 条") ||
+      all(".mobile-settings .m-ok").some(el => el.textContent.includes("已合并 3 条，冲突 0 条")), "同步结果文案错误");
+
+    // 大传输确认
+    window.__mock.setBig(true);
+    await clickEl(buttonByText(".mobile-settings", "立即同步"));
+    await sleep(250);
+    check(q(".confirm-box"), "大传输未出现确认框");
+    check(q(".confirm-box").innerText.includes("120 条") && q(".confirm-box").innerText.includes("1.5 MB"), "确认框传输量错误");
+    await clickEl(buttonByText(".confirm-box", "开始同步"));
+    await sleep(250);
+    const lastRun = [...called].reverse().find(([cmd]) => cmd === "run_sync");
+    check(lastRun && lastRun[1].confirmed === true, "确认后 run_sync 未带 confirmed=true");
+
+    // 冲突副本
+    window.__mock.setNextConflict(true);
+    await clickEl(buttonByText(".mobile-settings", "立即同步"));
+    await sleep(250);
+    window.__mock.setNextConflict(false);
+    check(q(".conflict-item"), "冲突副本未显示");
+    check(q(".conflict-item").innerText.includes("日记 2026-12-25") && q(".conflict-item").innerText.includes("电脑上的旧版本"), "冲突副本内容错误");
+    await clickEl(buttonByText(".conflict-item", "查看"));
+    await sleep(80);
+    check(q(".conflict-content")?.classList.contains("expanded"), "查看未展开冲突内容");
+    await clickEl(buttonByText(".conflict-item", "设为当前"));
+    await sleep(200);
+    check(!q(".conflict-item"), "设为当前后冲突副本未消失");
+
+    // 不调用桌面专属命令
+    const forbidden = called.map(([cmd]) => cmd).filter(cmd =>
+      ["start_sync_listen", "stop_sync_listen", "submit_pair_code", "reject_pair",
+        "set_ai_key", "get_ai_key_status", "extract_tasks", "generate_week",
+        "get_plan", "add_plan_item", "create_manual_task", "start_thread"].includes(cmd));
+    check(forbidden.length === 0, `移动端调用了禁用命令：${forbidden.join(",")}`);
+
+    // 不横向溢出
+    const main = q(".mobile-main");
+    check(main.scrollWidth <= main.clientWidth, `移动端横向溢出：${main.scrollWidth}/${main.clientWidth}`);
+  }
+
+  run().then(() => document.title = "PASS", error => {
+    document.title = `FAIL: ${error.message}`;
+    console.error(error);
+  });
+</script>
+</html>
