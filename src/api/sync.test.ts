@@ -5,12 +5,14 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 import { invoke } from "@tauri-apps/api/core";
 import {
   cancelPair,
+  ensureLocalNetworkPermission,
   listConflictCopies,
   previewSync,
   rejectPair,
   requestPair,
   resolveConflictCopy,
   runSync,
+  scanSyncPeers,
   startSyncListen,
   stopSyncListen,
   submitPairCode,
@@ -29,6 +31,13 @@ describe("sync api", () => {
     expect(invokeMock).toHaveBeenCalledWith("start_sync_listen");
     await stopSyncListen();
     expect(invokeMock).toHaveBeenCalledWith("stop_sync_listen");
+  });
+
+  it("scans nearby desktops", async () => {
+    await ensureLocalNetworkPermission();
+    expect(invokeMock).toHaveBeenCalledWith("ensure_local_network_permission");
+    await scanSyncPeers();
+    expect(invokeMock).toHaveBeenCalledWith("scan_sync_peers");
   });
 
   it("wraps pairing commands", async () => {

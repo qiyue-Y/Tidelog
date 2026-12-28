@@ -2,10 +2,10 @@
 
 | 项 | 值 |
 |---|---|
-| 状态 | 已实现（2026-12-26 真机验证通过；已补 Android 17 本地网络运行时权限；F1/F2/F3 按建议默认；同步角色固定：桌面只接收、手机只发起） |
-| 版本 | 0.6 |
-| 日期 | 2026-12-27 |
-| 关联 | `PRD.html` v0.22（Android 推迟项、FR-08）、`SPEC-001` v0.23 §1.2 / §5.1、`SPEC-008` v0.3 |
+| 状态 | 已实现（2026-12-28 自动发现改为 UDP 手动扫描，移出手输地址；点扫描时申请 Android 17 本地网络权限；API 37 模拟器已跑通权限/扫描/配对/同步；真机自动发现待复测；2026-12-26 真机验证过同步；F1/F2/F3 按建议默认；同步角色固定：桌面只接收、手机只发起） |
+| 版本 | 0.8 |
+| 日期 | 2026-12-28 |
+| 关联 | `PRD.html` v0.23（Android 推迟项、FR-08）、`SPEC-001` v0.23 §1.2 / §5.1、`SPEC-008` v0.4、`SPEC-010` v0.2 |
 | 平台 | Android（Tauri 2 mobile + Vue 3 + Rust） |
 
 本文定义 Windows 桌面端之外的 Android 客户端。与桌面共用同一仓库的 Vue 3 前端与 Rust 后端（同一套 SQLite 结构、逻辑日与 SPEC-008 的同步合并模块），不做 Kotlin 原生重写。移动端只做「短输入」：今天页写正文与心情；「看本周」：只读周复盘；不调用 AI、不编辑任务/计划/主题。PRD 是产品行为的唯一事实源；本文与 PRD 冲突以 PRD 为准并回改本文。同步协议与合并规则以 `SPEC-008` 为准，本文只写移动端的差异与实现。
@@ -18,11 +18,11 @@
 | D2 | 移动端底部导航 3 个页面：**今天**（逻辑今天正文 + 心情五档 + 自动保存）、**本周**（`get_week` 只读展示）、**设置**（外观三态、设备名、局域网同步发起方流程）。详细见 §4。 |
 | D3 | 移动端不调用 AI：不注册任何 AI/密钥命令，设置不渲染 AI 卡；AI 密钥与 DPAPI 代码在移动端不编译（`#[cfg(windows)]` / `#[cfg(desktop)]`）。 |
 | D4 | 移动端只写 `entries`（正文、心情）：保存沿用 `save_entry(date, body, mood, plan)`，`plan` 传 `get_entry` 读到的原值（避免覆盖旧 `entries.plan` 字段）；不调用任务/计划/主题/摘要写命令。**计划继承只在桌面执行**（SPEC-008 D8）：移动端从不调用 `get_plan`，不建 `plan_days`、不复制计划项；同步收到桌面的 `plan_items` 只读保存、不在界面展示。 |
-| D5 | **同步角色固定不可颠倒：手机端只做发起方（SPEC-008 §4.2 的 A），桌面端只做接收方（B）。** 手机不启动监听 HTTP 服务、不注册 mDNS、不做自动发现；用户在设置页输入电脑显示/上次成功的 `主机:端口`（预填 `last_addr`），连接正在「开启接收」的桌面端，由手机发起配对与同步；6 位配对码显示在手机、在电脑端输入。桌面端不提供发现/对端地址/发起同步入口。 |
+| D5 | **同步角色固定不可颠倒：手机端只做发起方（SPEC-008 §4.2 的 A），桌面端只做接收方（B）。** 手机不启动监听 HTTP 服务、不注册 mDNS；设置页同步卡需用户手动点「扫描附近电脑」才申请本地网络权限并做 UDP 三层探测（SPEC-010，组播/广播/子网单播扫描），**不提供手动输入地址与端口**；6 位配对码显示在手机、在电脑端输入。桌面端只响应扫描并接收同步。 |
 | D6 | 移动端存储：数据目录用 Tauri `app_local_data_dir()`（Android 应用私有目录，系统沙箱隔离）；配对密钥文件同目录 `sync_keys/<对端 deviceId>.key`，首版用应用私有目录 + AES-256-GCM 加密（无 DPAPI/Android Keystore）；不存 AI 密钥。应用卸载会清空数据（需同步或备份）。 |
 | D7 | 移动端主题沿用 Lumen 明暗 token 与三态设置（只换配色不换布局）；中文使用 Android 系统默认字体，不打包 22.7 MB OPPO Sans TTF（2026-12-25 已确认）；Urbanist（品牌）与 DM Mono（等宽数字）保留本地 WOFF2。OPPO Sans `@font-face` 移到 `src/styles/desktop-fonts.css`，仅桌面入口 `src/main.ts` 引入；Android 入口不引入，实测 `build:android` 产物不含 OPPO TTF。 |
 | D8 | 构建与分发：`src-tauri/gen/android/` 纳入仓库（含 AndroidManifest 修改）；产出可侧载 APK（debug 或自签 release）；签名密钥/keystore 不入库；不上架应用商店。 |
-| D9 | 移动端不做：AI、任务/计划/主题/摘要编辑、自动发现/监听、后台同步/后台服务、桌面托盘/便签/自启动/关窗行为、iOS。 |
+| D9 | 移动端不做：AI、任务/计划/主题/摘要编辑、本地监听服务/后台同步/后台服务、桌面托盘/便签/自启动/关窗行为、iOS。 |
 | D10 | 不新增 Rust/npm 依赖（同步复用 SPEC-008 的依赖；Android SDK/NDK 是外部工具链，不进仓库）。 |
 
 ## 2. 工程结构改动
@@ -68,7 +68,7 @@ src/
   - `lib.rs` 已有 `#[cfg_attr(mobile, tauri::mobile_entry_point)] pub fn run()`，直接复用；`setup` 的桌面分支（托盘/窗口显示/隐藏）与移动分支拆开；移动端 `invoke_handler` 只注册 §3 白名单命令（桌面/移动各一份列表，用 `#[cfg]` 选择）。
 - 移动端保留并编译：`db/*`、`domain/*`、`commands::entries`（注册 `get_logical_date` / `get_entry` / `save_entry`）、`commands::week`（`get_week`）、`commands::settings`（`get_settings` / `set_settings`，只读写 `theme` / `deviceName`；`aiBaseUrl` / `aiModel` 字段保留兼容但移动端不展示，未传时保持原值）、同步客户端与合并模块（`sync/`）。
   - 移动端**不注册**：`get_plan` / `add_plan_item` / `set_plan_item_done` / `delete_plan_item`、`delete_entry`、`accept_task` / `create_manual_task` / `delete_task`、`list_threads` / `get_thread` / `create_thread` / `rename_thread` / `merge_threads` / `undo_merge` / `archive_thread` / `unarchive_thread` / `assign_task_thread` / `add_mention`、全部 AI 与密钥命令、桌面应用命令、`start_sync_listen` / `stop_sync_listen` / `submit_pair_code` / `reject_pair`。
-  - 移动端只注册同步客户端命令：`get_sync_state`、`request_pair`、`cancel_pair`、`preview_sync`、`run_sync`、`list_conflict_copies`、`resolve_conflict_copy`（语义与类型完全沿用 SPEC-008 §5）。
+  - 移动端只注册同步客户端命令：`get_sync_state`、`scan_sync_peers`、`request_pair`、`cancel_pair`、`preview_sync`、`run_sync`、`list_conflict_copies`、`resolve_conflict_copy`（语义与类型完全沿用 SPEC-008 §5；`scan_sync_peers` 见 SPEC-010）。
   - 反向隔离：桌面端 `invoke_handler` 不注册 `request_pair` / `cancel_pair` / `preview_sync` / `run_sync`，对应命令函数用 `#[cfg(mobile)]` 仅移动端编译；桌面端只注册接收方命令 `start_sync_listen` / `stop_sync_listen` / `get_sync_state` / `submit_pair_code` / `reject_pair` / `list_conflict_copies` / `resolve_conflict_copy`。
 - 数据目录：`app.path().app_local_data_dir()`（Android 应用私有）；`TIDELOG_DATA_DIR` 仅桌面调试有效。逻辑日、`save_entry`、确定性 id（`e-<log_date>`）、合并规则全部复用桌面实现（SPEC-008 §2、§3）。
 - 配对密钥文件（`sync/keys.rs`）：Windows 桌面用 DPAPI 包裹 master；非 Windows（Android）用 `sync_keys/master.key`（随机 32 字节，Unix 权限 0600）+ AES-256-GCM 加密 `sync_keys/<对端 deviceId>.key`。
@@ -76,7 +76,7 @@ src/
   - `<uses-permission android:name="android.permission.INTERNET"/>`（连接电脑监听端口）。
   - `<uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK"/>`：Android 17（API 37）本地网络保护强制要求；`MainActivity.onCreate` 在 `Build.VERSION.SDK_INT >= 37` 且未授权时调用 `requestPermissions(arrayOf(ACCESS_LOCAL_NETWORK))`，系统弹窗「允许此应用访问本地网络设备？」需用户选「始终允许」。真机实测缺此权限时 `appops ACCESS_LOCAL_NETWORK: ignore`，请求 30 秒超时；授权后配对同步成功。
   - `<application android:usesCleartextTraffic="true" ...>`：同步走局域网 `http://`，内容由 XChaCha20-Poly1305 加密；Android 9+ 默认禁止明文 HTTP。
-  - 不加存储、定位、通知、组播/多播权限（移动端不监听、不做 mDNS）。
+  - 不加存储、定位、通知或组播锁权限（移动端不监听、不做 mDNS；UDP 发现只发送组播/广播并接收单播，`ACCESS_LOCAL_NETWORK` 已覆盖本地网络访问）。
 - 桌面端原有功能（命令、托盘、便签、AI、周复盘、主题页）不变；同步侧只注册接收方命令并只显示接收卡（见 SPEC-008 §5/§6），不包含任何发起方入口；`check:rs` / `check:web` 继续通过。
 
 ## 3. 移动端可用命令
@@ -87,9 +87,9 @@ src/
 | 今天读写 | `get_entry` / `save_entry` | 只传正文、心情、原 `plan`；保存后按现有规则写 `entries` 同步字段；`id` 由后端确定性生成 `e-<date>`（SPEC-008 §2） |
 | 本周只读 | `get_week` | 复用现有返回结构，移动端只读渲染（§4.2） |
 | 设置 | `get_settings` / `set_settings` | 只读写 `theme` / `deviceName`；未传的 `aiBaseUrl` / `aiModel` 为 `None` 时不改原值 |
-| 同步（唯一发起方） | `get_sync_state` / `request_pair` / `cancel_pair` / `preview_sync` / `run_sync` / `list_conflict_copies` / `resolve_conflict_copy` | 返回类型与错误码沿用 SPEC-008 §5；手机不注册任何监听/应答命令 |
+| 同步（唯一发起方） | `get_sync_state` / `ensure_local_network_permission` / `scan_sync_peers` / `request_pair` / `cancel_pair` / `preview_sync` / `run_sync` / `list_conflict_copies` / `resolve_conflict_copy` | 返回类型与错误码沿用 SPEC-008 §5；`ensure_local_network_permission` 与 `scan_sync_peers` 见 SPEC-010（Android 插件 `LocalNetworkPlugin` 点扫描时申请 `ACCESS_LOCAL_NETWORK`）；手机不注册任何监听/应答命令 |
 
-同步流程（手机 = 唯一发起方 A，电脑 = 唯一接收方 B）：先在电脑设置页「局域网同步」点「开启接收」，手机设置页输入电脑显示/上次的地址（预填 `last_addr`）→ `request_pair(addr)` 显示 6 位码（后台每 1 秒 `pair/verify`，前端每 1 秒轮询 `get_sync_state`）→ 用户在电脑同步卡输入码并确认 → 手机显示配对成功 → 点「立即同步」：`preview_sync` → 若 `needsConfirm` 显示「约 X 条 / X KB，继续？」→ `run_sync(confirmed)` → 显示「已合并 N 条，冲突 M 条」；冲突副本区同桌面（查看、设为当前、忽略）。不可达/电脑未监听/配对码错误均原地显示可读错误，不崩、不丢本地未保存内容、不自动重试。
+同步流程（手机 = 唯一发起方 A，电脑 = 唯一接收方 B）：先在电脑设置页「局域网同步」点「开启接收」，手机进入设置页同步卡点「扫描附近电脑」→ 先经 `ensure_local_network_permission()` 申请权限（Android 17 首次弹系统框，拒绝显示可读错误）→ 再调 `scan_sync_peers()` 扫描附近电脑 → 点「配对」用扫描到的地址调 `request_pair(addr)` 显示 6 位码（后台每 1 秒 `pair/verify`，前端每 1 秒轮询 `get_sync_state`）→ 用户在电脑同步卡输入码并确认 → 手机显示配对成功 → 点「立即同步」：`preview_sync(addr)` → 若 `needsConfirm` 显示「约 X 条 / X KB，继续？」→ `run_sync(addr, confirmed)` → 显示「已合并 N 条，冲突 M 条」；冲突副本区同桌面（查看、设为当前、忽略）。未发现电脑/配对码错误均原地显示可读错误，不崩、不丢本地未保存内容、不自动重试；不保留手输地址。
 
 ## 4. 移动端页面规格
 
@@ -117,8 +117,10 @@ src/
 - 外观：三态分段（跟随系统 / 浅色 / 暗色），写 `meta.theme`，复用桌面逻辑与 token。
 - 设备名：输入框（1..=40 字，防抖/失焦保存），移动端默认「我的手机」。
 - 局域网同步卡（手机只做发起方，角色固定不可颠倒）：
-  - 未配对：电脑地址输入（预填 `last_addr`）+「连接」；发起后显示 6 位码 + 剩余时间 +「取消」；显示等待/成功/失败/过期文案；配对成功后刷新对端信息。
-  - 已配对：设备名、上次同步时间、「立即同步」、结果/错误。
+  - 手动扫描：进入页面不自动扫描，显示「尚未扫描。点『扫描附近电脑』…」与「扫描附近电脑」按钮；点击后先申请 Android 17 本地网络权限（拒绝显示可读错误并保持未扫描态），再调用 `scan_sync_peers()`；扫描中提示「正在扫描附近电脑…」；有结果列出设备卡片（设备名；未配对按钮「配对」，已配对按钮「立即同步」）且按钮变「重新扫描」；无结果显示未发现提示 +「重新扫描」；扫描失败显示可读错误并保留已有列表。
+  - 配对：点未配对设备「配对」→ `request_pair(peer.addr)` → 显示 6 位码 + 剩余时间 +「取消」；显示等待/成功/失败/过期文案；配对成功后刷新对端信息。
+  - 已配对：扫描到对应设备时行内显示设备名、上次同步时间与「立即同步」、结果/错误；未扫描到对端时显示未发现提示 + 重新扫描。
+  - 不保留任何地址/端口输入框或手动连接按钮。
   - 冲突副本区（未解决时显示）：`ConflictCopyView` 卡片（`label`、`content`、时间）+「设为当前」/「忽略」。
   - 页面可见时每 1 秒轮询 `get_sync_state`，离开停止轮询（手机无监听，无需 stop）。
 - 不显示 AI、启动与托盘、关闭行为、任务便签。
@@ -148,14 +150,14 @@ src/
 - 新增移动端 mock 页 `/tests/mobile.html`（mock IPC 驱动状态机）：390×844 与 412×915 视口、明暗两套（已实现，2026-12-25 实测两视口 PASS、无横向溢出）：
   - 今天页：正文输入/心情/防抖保存/页面隐藏立即保存/保存失败提示；
   - 本周页：四块只读、翻周、未来周禁进、空摘要空态、折叠展开；
-  - 设置页：外观三态、设备名、同步各状态（地址输入、6 位码、等待/失败/成功、大传输确认、冲突副本列表与设为当前/忽略）；
+  - 设置页：外观三态、设备名、同步各状态（进入不自动扫描、点扫描先权限后列表/空态、权限被拒错误态、配对码、等待/失败/成功、大传输确认、冲突副本列表与设为当前/忽略），断言无手输地址输入框/手动连接按钮；
   - 无横向溢出、触控目标 ≥44px、无桌面元素泄漏（无侧栏/托盘/AI/任务编辑）。
-  - 浏览器 mock 只证明结构与状态机，不证明 Android WebView 渲染与原生权限。
+  - 浏览器 mock 只证明结构与状态机，不证明 Android WebView 渲染与原生权限。原生权限与真实 UDP 发现已在 API 37 模拟器人工实测（见 SPEC-010 §7）。
 
 ### 真机 / 模拟器人工验收（必须）
 
 1. 安装 APK，离线写一条正文 + 心情；杀进程重开数据仍在；切后台再回来不丢未保存内容（`visibilitychange`/`pagehide` 保存生效）。
-2. 电脑打开设置页同步卡点「开启接收」；手机输入电脑地址 → 手机显示 6 位码 → 电脑输入 → 配对成功；手机点「立即同步」：手机新记录出现在电脑今天页，电脑界面不出现任何发起同步入口。
+2. 电脑打开设置页同步卡点「开启接收」；手机点「扫描附近电脑」出现电脑 → 点「配对」显示 6 位码 → 电脑输入 → 配对成功；手机点「立即同步」：手机新记录出现在电脑今天页，电脑界面不出现任何发起同步入口。
 3. 电脑改一条记录或生成/编辑周摘要 → 手机再点「立即同步」，本周页只读可见；手机改某天正文 → 手机再同步，返回电脑今天页可见。
 4. 冲突场景（两端同日改不同正文）：两端都能看到冲突副本，`设为当前`/`忽略` 后再次同步收敛；断网/电脑未开启接收时手机显示可读错误、本地内容不变、不自动重试。
 5. 手机未生成本地计划继承项（同步后电脑端 `plan_items` 不重复）；桌面原有功能（托盘/便签/AI/周复盘/主题页）回归无异常。
@@ -163,11 +165,11 @@ src/
 
 ## 7. 已知限制（首版）
 
-- 角色固定：桌面只接收同步请求、手机只发起同步，不可颠倒；手机手输地址，电脑未开启接收/不在同一局域网时不能同步（不后台常驻、不自动重试、手机无自动发现）。
+- 角色固定：桌面只接收同步请求、手机只发起同步，不可颠倒；手机手动点「扫描附近电脑」发现桌面（SPEC-010），电脑未开启接收/不在同一局域网时显示未发现空态（不后台常驻、不自动重试、无手输地址兜底）；AP 隔离/访客网络下无法发现。
 - 手机只写正文与心情；任务、计划、主题、摘要在手机只读（摘要是电脑生成的）；手机改正文导致桌面 AI 任务 `stale` 的重新校验发生在电脑下次保存时。
 - 同步会带全部同步表（当前数据量小，首轮传历史行）；未做按表选择性同步。
 - 应用卸载清数据；无云端备份；备份依赖电脑端快照/导出与再次同步。
-- 字体可能与桌面略有差异（§8 F1）；已用模拟器（API 35 x86_64）与 Redmi 真机（Android 17 / HyperOS OS4.0）验证：模拟器配对同步成功；真机必须授权 `ACCESS_LOCAL_NETWORK`（不授权会在 30 秒后超时），授权后配对并同步成功（已合并 86 条，冲突 0 条）。AOSP 三键导航下 `.mobile-nav` 会被系统导航栏遮挡，待修（真机手势导航未见）。
+- 字体可能与桌面略有差异（§8 F1）；已用 API 35/37 模拟器与 Redmi 真机验证：API 35 模拟器配对同步成功；API 37 模拟器验证点扫描弹 `ACCESS_LOCAL_NETWORK` 系统框（拒绝显示可读错误、允许后可发现宿主机桌面端并完成配对/同步）；Redmi 真机授权后配对并同步成功（已合并 86 条，冲突 0 条），真机 UDP 手动扫描待复测。AOSP 三键导航下 `.mobile-nav` 会被系统导航栏遮挡，待修（真机手势导航未见）。
 
 ## 8. 待拍板（实施前确认）
 

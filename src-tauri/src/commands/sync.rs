@@ -4,6 +4,8 @@ use crate::db::AppError;
 use crate::sync::ConflictCopyView;
 #[cfg(desktop)]
 use crate::sync::ListenStart;
+#[cfg(mobile)]
+use crate::sync::SyncDiscoveredPeer;
 #[cfg(desktop)]
 use crate::sync::runtime;
 use crate::sync::runtime::SyncRuntime;
@@ -31,6 +33,29 @@ pub fn get_sync_state(
     runtime: State<'_, SyncRuntime>,
 ) -> Result<crate::sync::runtime::SyncStateView, AppError> {
     Ok(session::get_sync_state(&runtime.inner))
+}
+
+#[cfg(mobile)]
+#[tauri::command]
+pub async fn scan_sync_peers(
+    runtime: State<'_, SyncRuntime>,
+) -> Result<Vec<SyncDiscoveredPeer>, AppError> {
+    let device_id = runtime.inner.local_device_id()?;
+    crate::sync::discover::scan_peers(&device_id).await
+}
+
+#[cfg(mobile)]
+#[tauri::command]
+pub async fn ensure_local_network_permission(app: tauri::AppHandle) -> Result<(), AppError> {
+    #[cfg(target_os = "android")]
+    {
+        crate::sync::local_network::ensure_permission(&app)
+            .await
+            .map_err(|message| AppError::new("SYNC_FAILED", message))?;
+    }
+    #[cfg(not(target_os = "android"))]
+    let _ = app;
+    Ok(())
 }
 
 #[cfg(mobile)]

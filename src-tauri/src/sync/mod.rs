@@ -3,19 +3,33 @@
 #![cfg_attr(not(all(desktop, test)), allow(dead_code))]
 
 pub mod crypto;
+pub mod discover;
 pub mod keys;
+#[cfg(target_os = "android")]
+pub mod local_network;
 pub mod merge;
 pub mod runtime;
 pub mod server;
 pub mod session;
 pub mod store;
 
+use std::net::Ipv4Addr;
+
 use serde::Serialize;
 
 pub const PROTO: u32 = 1;
 pub const SCHEMA_VERSION: i64 = 4;
-pub const SERVICE_TYPE: &str = "_tidelog._tcp.local.";
 pub const SYNC_PORT_RANGE: std::ops::RangeInclusive<u16> = 47821..=47830;
+pub const DISCOVERY_PORT: u16 = 47831;
+pub const DISCOVERY_GROUP: Ipv4Addr = Ipv4Addr::new(224, 0, 0, 167);
+#[cfg_attr(not(mobile), allow(dead_code))]
+pub const DISCOVERY_TTL: u32 = 1;
+pub const DISCOVERY_MAX_PACKET_BYTES: usize = 1024;
+#[cfg_attr(not(mobile), allow(dead_code))]
+pub const DISCOVERY_SCAN_TIMEOUT_MS: u64 = 2500;
+#[cfg_attr(not(mobile), allow(dead_code))]
+pub const DISCOVERY_PROBE_INTERVAL_MS: u64 = 400;
+pub const DISCOVERY_MAX_SWEEP_HOSTS: u32 = 1024;
 pub const IDLE_TIMEOUT_SECS: u64 = 180;
 pub const TS_SKEW_SECS: i64 = 300;
 pub const PAIR_TTL_SECS: i64 = 300;
@@ -24,6 +38,17 @@ pub const PAIR_CODE_SPACE: u32 = 1_000_000;
 pub const BATCH_ROWS: usize = 200;
 pub const MAX_BATCH_BYTES: usize = 1024 * 1024;
 pub const LARGE_SYNC_BYTES: u64 = 1024 * 1024;
+
+#[cfg_attr(not(mobile), allow(dead_code))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncDiscoveredPeer {
+    pub device_id: String,
+    pub device_name: String,
+    pub addr: String,
+    pub proto: u32,
+    pub schema_version: i64,
+}
 
 pub struct TableSchema {
     pub name: &'static str,

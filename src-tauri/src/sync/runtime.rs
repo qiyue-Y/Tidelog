@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::net::Ipv4Addr;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -9,7 +8,8 @@ use serde::Serialize;
 
 use crate::db::{AppError, Db, meta_get};
 
-use super::{IDLE_TIMEOUT_SECS, SERVICE_TYPE, SYNC_PORT_RANGE};
+use super::discover::{self, DiscoveryHandle};
+use super::{IDLE_TIMEOUT_SECS, SYNC_PORT_RANGE};
 
 pub struct SyncRuntime {
     pub inner: Arc<Inner>,
@@ -49,7 +49,7 @@ struct RuntimeState {
 struct ListenerHandle {
     port: u16,
     shutdown: Option<tokio::sync::oneshot::Sender<()>>,
-    mdns: Option<mdns_sd::ServiceDaemon>,
+    discovery: Option<DiscoveryHandle>,
     last_activity: Instant,
 }
 
@@ -183,13 +183,13 @@ impl Inner {
         &self,
         port: u16,
         shutdown: tokio::sync::oneshot::Sender<()>,
-        mdns: Option<mdns_sd::ServiceDaemon>,
+        discovery: Option<DiscoveryHandle>,
     ) {
         let mut state = self.state();
         state.listening = Some(ListenerHandle {
             port,
             shutdown: Some(shutdown),
-            mdns,
+            discovery,
             last_activity: Instant::now(),
         });
     }
@@ -200,26 +200,26 @@ impl Inner {
             if let Some(shutdown) = listener.shutdown.take() {
                 let _ = shutdown.send(());
             }
-            if let Some(mdns) = listener.mdns.take() {
-                let _ = mdns.shutdown();
+            if let Some(mut discovery) = listener.discovery.take() {
+                discovery.stop();
             }
         }
     }
 
     pub fn on_serve_end(&self, port: u16) {
-        let mdns = {
+        let discovery = {
             let mut state = self.state();
             if state.listening.as_ref().map(|listener| listener.port) == Some(port) {
                 state
                     .listening
                     .take()
-                    .and_then(|mut listener| listener.mdns.take())
+                    .and_then(|mut listener| listener.discovery.take())
             } else {
                 None
             }
         };
-        if let Some(mdns) = mdns {
-            let _ = mdns.shutdown();
+        if let Some(mut discovery) = discovery {
+            discovery.stop();
         }
     }
 
@@ -240,8 +240,8 @@ impl Inner {
             if let Some(shutdown) = listener.shutdown.take() {
                 let _ = shutdown.send(());
             }
-            if let Some(mdns) = listener.mdns.take() {
-                let _ = mdns.shutdown();
+            if let Some(mut discovery) = listener.discovery.take() {
+                discovery.stop();
             }
         }
         true
@@ -385,46 +385,6 @@ pub fn local_addresses(port: u16) -> Vec<String> {
         .collect()
 }
 
-fn start_mdns(inner: &Arc<Inner>, port: u16) -> Option<mdns_sd::ServiceDaemon> {
-    let device_id = inner.local_device_id().ok()?;
-    let device_name = inner.local_device_name().ok()?;
-    let ips = local_ipv4_strings();
-    let ip = if ips.is_empty() {
-        "127.0.0.1".to_string()
-    } else {
-        ips.join(",")
-    };
-    let daemon = match mdns_sd::ServiceDaemon::new() {
-        Ok(daemon) => daemon,
-        Err(error) => {
-            eprintln!("mDNS 启动失败，仅能手输地址：{error}");
-            return None;
-        }
-    };
-    let short = &device_id.replace('-', "")[..8.min(device_id.replace('-', "").len())];
-    let instance = format!("tidelog-{short}");
-    let host = format!("tidelog-{short}.local.");
-    let mut props = HashMap::new();
-    props.insert("deviceId".to_string(), device_id.clone());
-    props.insert("deviceName".to_string(), device_name);
-    props.insert("proto".to_string(), "1".to_string());
-    let info =
-        match mdns_sd::ServiceInfo::new(SERVICE_TYPE, &instance, &host, ip, port, Some(props)) {
-            Ok(info) => info,
-            Err(error) => {
-                eprintln!("mDNS 服务信息无效，仅能手输地址：{error}");
-                let _ = daemon.shutdown();
-                return None;
-            }
-        };
-    if let Err(error) = daemon.register(info) {
-        eprintln!("mDNS 注册失败，仅能手输地址：{error}");
-        let _ = daemon.shutdown();
-        return None;
-    }
-    Some(daemon)
-}
-
 pub async fn start_sync_listen(inner: &Arc<Inner>) -> Result<super::ListenStart, AppError> {
     if let Some(port) = inner.listening_port() {
         return Ok(super::ListenStart {
@@ -448,9 +408,9 @@ pub async fn start_sync_listen(inner: &Arc<Inner>) -> Result<super::ListenStart,
             "同步端口 47821–47830 均被占用，无法开启监听",
         ));
     };
+    let discovery = discover::spawn_responder(inner.clone(), port).await?;
     let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
-    let mdns = start_mdns(inner, port);
-    inner.set_listener(port, shutdown_tx, mdns);
+    inner.set_listener(port, shutdown_tx, Some(discovery));
     let router = super::server::router(inner.clone());
     let inner_serve = inner.clone();
     tokio::spawn(async move {

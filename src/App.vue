@@ -622,10 +622,8 @@ async function startListening() {
   syncMessage.value = "";
   syncBusy.value = "listen";
   try {
-    const started = await startSyncListen();
-    syncMessage.value = started.addresses.length
-      ? `正在接收，请在手机端输入：${started.addresses.join("、")}`
-      : `正在接收端口 ${started.port}`;
+    await startSyncListen();
+    syncMessage.value = "已开启接收，等待手机扫描";
     await refreshSyncState();
   } catch (error) {
     syncError.value = errorMessage(error);
@@ -645,15 +643,6 @@ async function stopListening() {
     syncError.value = errorMessage(error);
   } finally {
     syncBusy.value = "";
-  }
-}
-
-async function copyAddress(addr: string) {
-  try {
-    await navigator.clipboard.writeText(addr);
-    syncMessage.value = `已复制 ${addr}`;
-  } catch {
-    syncMessage.value = addr;
   }
 }
 
@@ -1845,28 +1834,11 @@ watch(view, (next, prev) => {
                 </button>
               </div>
               <p v-if="!syncState?.listening" class="settings-hint sync-empty">
-                桌面只接收手机发起的同步：开启后把本机地址输入手机端，由手机发起配对与同步。
+                桌面只接收手机发起的同步：开启后可在手机设置页点「扫描附近电脑」找到本机。
               </p>
-              <template v-else>
-                <div class="sync-addresses">
-                  <span class="settings-hint">本机地址（在手机上输入，点击复制）：</span>
-                  <button
-                    v-for="addr in syncState.addresses"
-                    :key="addr"
-                    type="button"
-                    class="sync-addr"
-                    @click="copyAddress(addr)"
-                  >
-                    {{ addr }}
-                  </button>
-                  <span v-if="syncState.addresses.length === 0" class="settings-hint">
-                    未获取到局域网地址，请让手机输入本机端口 {{ syncState.port }}
-                  </span>
-                </div>
-                <p class="settings-hint sync-empty">
-                  等待手机端发起配对或同步；同步只能由手机发起。
-                </p>
-              </template>
+              <p v-else class="settings-hint sync-empty">
+                正在接收，等待手机扫描；同步只能由手机发起。若手机扫不到，请确认 Windows 防火墙已放行 UDP 47831。
+              </p>
             </div>
 
             <div v-if="syncState?.pendingPair" class="sync-panel">
@@ -2828,27 +2800,9 @@ html[data-theme="dark"] .task-error { color: #ff8a80; }
   color: var(--ink);
 }
 .sync-btn:disabled { cursor: not-allowed; opacity: 0.55; }
-.sync-btn:focus-visible,
-.sync-addr:focus-visible {
+.sync-btn:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
-}
-.sync-addresses {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-.sync-addr {
-  padding: 3px 8px;
-  border: 1px solid var(--line-soft);
-  border-radius: 8px;
-  background: var(--surface);
-  color: var(--accent);
-  font: inherit;
-  font-family: var(--font-mono);
-  font-size: var(--text-small);
-  cursor: pointer;
 }
 .sync-empty { margin: 0; }
 .sync-addr-row {

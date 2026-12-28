@@ -21,6 +21,14 @@ export interface SyncPendingPair {
   expiresAt: string;
 }
 
+export interface SyncDiscoveredPeer {
+  deviceId: string;
+  deviceName: string;
+  addr: string;
+  proto: number;
+  schemaVersion: number;
+}
+
 export interface SyncState {
   deviceId: string;
   deviceName: string;
@@ -82,6 +90,14 @@ export function stopSyncListen(): Promise<void> {
 
 export function getSyncState(): Promise<SyncState> {
   return invoke<SyncState>("get_sync_state");
+}
+
+export async function ensureLocalNetworkPermission(): Promise<void> {
+  await invoke("ensure_local_network_permission");
+}
+
+export function scanSyncPeers(): Promise<SyncDiscoveredPeer[]> {
+  return invoke<SyncDiscoveredPeer[]>("scan_sync_peers");
 }
 
 export function requestPair(addr: string): Promise<PairStart> {

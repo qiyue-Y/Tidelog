@@ -155,11 +155,16 @@
     check(!buttonByText(".sync-settings", "立即同步"), "桌面端不应出现立即同步");
     check(q(".sync-block").innerText.includes("只接收"), "缺少接收方说明");
 
-    // 开启接收：本机地址 + 等待手机发起
+    // 开启接收：等待手机手动扫描，不再展示手输地址
     await clickEl(buttonByText(".sync-block", "开启接收"));
     await waitSync();
     check(buttonByText(".sync-block", "停止接收"), "开启接收后按钮未变停止接收");
-    check(q(".sync-addr")?.textContent.trim() === "192.168.1.5:47821", "本机地址未显示");
+    check(!q(".sync-addr"), "桌面不应展示手输地址");
+    check(
+      q(".sync-block").innerText.includes("等待手机扫描") &&
+        q(".sync-block").innerText.includes("UDP 47831"),
+      "缺少扫描或防火墙提示",
+    );
     check(q(".sync-block").innerText.includes("同步只能由手机发起"), "缺少角色提示");
 
     // 手机端发起配对，桌面端输入码确认

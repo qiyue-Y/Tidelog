@@ -172,6 +172,10 @@ pub fn run() {
 
     #[cfg(mobile)]
     {
+        #[cfg(target_os = "android")]
+        {
+            builder = builder.plugin(sync::local_network::plugin());
+        }
         builder = builder.invoke_handler(tauri::generate_handler![
             ping,
             commands::entries::get_logical_date,
@@ -181,6 +185,8 @@ pub fn run() {
             commands::settings::get_settings,
             commands::settings::set_settings,
             commands::sync::get_sync_state,
+            commands::sync::ensure_local_network_permission,
+            commands::sync::scan_sync_peers,
             commands::sync::request_pair,
             commands::sync::cancel_pair,
             commands::sync::preview_sync,

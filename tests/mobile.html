@@ -30,6 +30,17 @@
   };
   let conflicts = [];
   let bigNext = false;
+  const DESKTOP = {
+    deviceId: "dev-desktop",
+    deviceName: "书房电脑",
+    addr: "192.168.1.5:47821",
+    proto: 1,
+    schemaVersion: 4,
+  };
+  let scanResults = [{ ...DESKTOP }];
+  let scanFail = false;
+  let permissionFail = false;
+  let scanCalls = 0;
   window.__mock = {
     state,
     entries,
@@ -41,6 +52,10 @@
     setConflicts(list) { conflicts = list; state.unresolvedConflicts = list.length; },
     setBig(value) { bigNext = value; },
     setNextConflict(value) { window.__mock.nextConflict = value; },
+    setScanResults(list) { scanResults = list; },
+    setScanFail(value) { scanFail = value; },
+    setPermissionFail(value) { permissionFail = value; },
+    getScanCalls() { return scanCalls; },
   };
 
   function error(code, message) { return { code, message }; }
@@ -138,6 +153,13 @@
           return structuredClone(emptyWeek(args.weekStart));
         case "get_sync_state":
           return structuredClone(state);
+        case "ensure_local_network_permission":
+          if (permissionFail) throw error("SYNC_FAILED", "未允许访问本地网络，无法扫描附近电脑；可在系统设置中开启");
+          return undefined;
+        case "scan_sync_peers":
+          scanCalls += 1;
+          if (scanFail) throw error("SYNC_FAILED", "无法扫描附近电脑：请确认已允许 Tidelog 访问本地网络");
+          return structuredClone(scanResults);
         case "request_pair":
           state.pair = {
             role: "initiator", state: "waiting_code", deviceName: "书房电脑", code: "135790",
@@ -297,18 +319,38 @@
     await sleep(150);
     check(deviceName === "随身手机", "设备名未保存");
 
-    // 手机发起配对
-    inputText('input[aria-label="电脑地址"]', "192.168.1.5:47821");
-    await clickEl(buttonByText(".mobile-settings", "连接并配对"));
+    // 手动扫描：进入设置不自动扫描；点按钮先申请权限再发探测，无手输地址输入框
+    await sleep(300);
+    check(window.__mock.getScanCalls() === 0, "进入设置不应自动扫描");
+    check(!q(".peer-row"), "未点扫描前不应显示设备行");
+    check(q(".mobile-settings").innerText.includes("尚未扫描"), "未扫描时缺少提示");
+    check(buttonByText(".mobile-settings", "扫描附近电脑"), "未扫描时缺少扫描按钮");
+    window.__mock.setPermissionFail(true);
+    await clickEl(buttonByText(".mobile-settings", "扫描附近电脑"));
+    await sleep(100);
+    check(window.__mock.getScanCalls() === 0, "权限被拒时不应发起扫描");
+    check(q(".mobile-settings").innerText.includes("未允许访问本地网络"), "权限被拒未显示可读错误");
+    window.__mock.setPermissionFail(false);
+    await clickEl(buttonByText(".mobile-settings", "扫描附近电脑"));
+    await waitFor(() => q(".peer-row"), 1500);
+    check(window.__mock.getScanCalls() === 1, "点击扫描按钮应调用一次 scan_sync_peers");
+    check(!q('input[aria-label="电脑地址"]'), "不应保留手输地址输入框");
+    check(!buttonByText(".mobile-settings", "连接并配对"), "不应保留手动连接按钮");
+    check(q(".peer-row")?.innerText.includes("书房电脑"), "扫描结果未显示电脑名");
+    check(buttonByText(".peer-row", "配对"), "扫描结果缺少配对按钮");
+
+    await clickEl(buttonByText(".peer-row", "配对"));
     await sleep(200);
     check(q(".pair-code")?.textContent.trim() === "135790", "配对码未显示");
     check(q(".mobile-settings").innerText.includes("电脑端输入"), "配对提示缺失");
+    const pairCalls = called.filter(([cmd]) => cmd === "request_pair");
+    check(pairCalls.length === 1 && pairCalls[0][1].addr === "192.168.1.5:47821", "request_pair 未使用扫描得到的地址");
     await clickEl(buttonByText(".pair-box", "取消"));
     await sleep(150);
     check(!q(".pair-code"), "取消配对后配对码未消失");
 
-    // 再次发起并模拟电脑端确认（等 1 秒轮询）
-    await clickEl(buttonByText(".mobile-settings", "连接并配对"));
+    // 再次配对并模拟电脑端确认（等 1 秒轮询）
+    await clickEl(buttonByText(".peer-row", "配对"));
     await sleep(200);
     state.pair = {
       role: "initiator", state: "paired", deviceName: "书房电脑",
@@ -320,12 +362,16 @@
     const pairedShown = await waitFor(() => q(".mobile-settings")?.innerText.includes("配对成功"), 2500);
     check(pairedShown, "配对成功状态未刷新");
     check(q(".mobile-settings").innerText.includes("书房电脑") && q(".mobile-settings").innerText.includes("尚未同步"), "对端信息未显示");
+    await waitFor(() => buttonByText(".mobile-settings", "立即同步"), 1500);
+    check(buttonByText(".mobile-settings", "立即同步"), "配对后未出现立即同步按钮");
 
     // 普通同步
     await clickEl(buttonByText(".mobile-settings", "立即同步"));
     await sleep(250);
     check(q(".mobile-settings .m-ok")?.textContent.includes("已合并 3 条，冲突 0 条") ||
       all(".mobile-settings .m-ok").some(el => el.textContent.includes("已合并 3 条，冲突 0 条")), "同步结果文案错误");
+    const previewCall = [...called].reverse().find(([cmd]) => cmd === "preview_sync");
+    check(previewCall && previewCall[1].addr === "192.168.1.5:47821", "preview_sync 未使用扫描到的地址");
 
     // 大传输确认
     window.__mock.setBig(true);
@@ -336,7 +382,7 @@
     await clickEl(buttonByText(".confirm-box", "开始同步"));
     await sleep(250);
     const lastRun = [...called].reverse().find(([cmd]) => cmd === "run_sync");
-    check(lastRun && lastRun[1].confirmed === true, "确认后 run_sync 未带 confirmed=true");
+    check(lastRun && lastRun[1].confirmed === true && lastRun[1].addr === "192.168.1.5:47821", "确认后 run_sync 未带 confirmed=true 和扫描地址");
 
     // 冲突副本
     window.__mock.setNextConflict(true);
@@ -351,6 +397,16 @@
     await clickEl(buttonByText(".conflict-item", "设为当前"));
     await sleep(200);
     check(!q(".conflict-item"), "设为当前后冲突副本未消失");
+
+    // 扫描为空：显示空态并可重新扫描
+    window.__mock.setScanResults([]);
+    const scanBefore = window.__mock.getScanCalls();
+    await clickEl(buttonByText(".mobile-settings", "重新扫描"));
+    await sleep(200);
+    check(window.__mock.getScanCalls() > scanBefore, "重新扫描未调用 scan_sync_peers");
+    check(!q(".peer-row"), "无扫描结果时不应显示设备行");
+    check(q(".mobile-settings").innerText.includes("未发现"), "无扫描结果未显示空态文案");
+    check(buttonByText(".mobile-settings", "重新扫描"), "空态缺少重新扫描按钮");
 
     // 不调用桌面专属命令
     const forbidden = called.map(([cmd]) => cmd).filter(cmd =>

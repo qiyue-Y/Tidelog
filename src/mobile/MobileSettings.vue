@@ -3,13 +3,16 @@ import { onBeforeUnmount, onMounted, ref } from "vue";
 import { getSettings, setSettings } from "../api/settings";
 import {
   cancelPair,
+  ensureLocalNetworkPermission,
   getSyncState,
   listConflictCopies,
   previewSync as previewSyncPlan,
   requestPair,
   resolveConflictCopy,
   runSync,
+  scanSyncPeers,
   type ConflictCopy,
+  type SyncDiscoveredPeer,
   type SyncPreview,
   type SyncState,
 } from "../api/sync";
@@ -43,8 +46,12 @@ const syncBusy = ref<"" | "pair" | "sync" | "copy">("");
 const syncError = ref("");
 const syncPollError = ref("");
 const syncMessage = ref("");
-const addrInput = ref("");
+const scanBusy = ref(false);
+const hasScanned = ref(false);
+const scanError = ref("");
+const discovered = ref<SyncDiscoveredPeer[]>([]);
 const syncPreview = ref<SyncPreview | null>(null);
+const syncPendingAddr = ref<string | undefined>(undefined);
 const conflicts = ref<ConflictCopy[]>([]);
 const expandedConflict = ref("");
 
@@ -85,9 +92,6 @@ async function refreshSyncState() {
   try {
     const next = await getSyncState();
     syncState.value = next;
-    if (!addrInput.value && next.peer?.lastAddr) {
-      addrInput.value = next.peer.lastAddr;
-    }
     syncPollError.value = "";
     if (next.unresolvedConflicts > 0) {
       conflicts.value = await listConflictCopies();
@@ -102,18 +106,34 @@ async function refreshSyncState() {
   }
 }
 
-async function startPairing() {
-  const target = addrInput.value.trim();
-  if (!target) {
-    syncError.value = "请输入电脑地址（IP:端口）";
-    return;
+async function scanPeers() {
+  if (scanBusy.value) return;
+  scanBusy.value = true;
+  scanError.value = "";
+  try {
+    await ensureLocalNetworkPermission();
+    discovered.value = await scanSyncPeers();
+    hasScanned.value = true;
+  } catch (error) {
+    scanError.value = errorMessage(error);
+  } finally {
+    scanBusy.value = false;
   }
+}
+
+function isPaired(peer: SyncDiscoveredPeer): boolean {
+  return syncState.value?.peer?.deviceId === peer.deviceId;
+}
+
+async function startPairing(peer: SyncDiscoveredPeer) {
   syncError.value = "";
+  scanError.value = "";
   syncMessage.value = "";
   syncPreview.value = null;
+  syncPendingAddr.value = undefined;
   syncBusy.value = "pair";
   try {
-    await requestPair(target);
+    await requestPair(peer.addr);
     syncMessage.value = "已生成配对码，请在电脑端输入";
     await refreshSyncState();
   } catch (error) {
@@ -137,29 +157,27 @@ async function cancelPairing() {
   }
 }
 
-function handleConnect() {
-  if (syncState.value?.peer) void syncNow();
-  else void startPairing();
-}
-
-async function performSync(target: string | undefined, confirmed: boolean) {
+async function performSync(target: string, confirmed: boolean) {
   const report = await runSync(target, confirmed);
   syncPreview.value = null;
+  syncPendingAddr.value = undefined;
   syncMessage.value = `已合并 ${report.applied} 条，冲突 ${report.conflicts} 条`;
   await refreshSyncState();
 }
 
-async function syncNow() {
+async function syncNow(target: string) {
   if (syncBusy.value) return;
   syncError.value = "";
+  scanError.value = "";
   syncMessage.value = "";
   syncPreview.value = null;
+  syncPendingAddr.value = undefined;
   syncBusy.value = "sync";
-  const target = addrInput.value.trim() || undefined;
   try {
     const plan = await previewSyncPlan(target);
     if (plan.needsConfirm) {
       syncPreview.value = plan;
+      syncPendingAddr.value = target;
       return;
     }
     await performSync(target, false);
@@ -172,10 +190,11 @@ async function syncNow() {
 
 async function confirmLargeSync() {
   if (syncBusy.value) return;
+  const target = syncPendingAddr.value;
+  if (!target) return;
   syncError.value = "";
   syncMessage.value = "";
   syncBusy.value = "sync";
-  const target = addrInput.value.trim() || undefined;
   try {
     await performSync(target, true);
   } catch (error) {
@@ -187,6 +206,7 @@ async function confirmLargeSync() {
 
 function cancelPreview() {
   syncPreview.value = null;
+  syncPendingAddr.value = undefined;
 }
 
 async function resolveCopy(id: string, action: "apply" | "dismiss") {
@@ -280,7 +300,7 @@ onBeforeUnmount(() => {
         <h2 class="m-section-title">局域网同步</h2>
       </div>
       <p class="m-hint">
-        手机只作为发起方：先在电脑设置页「局域网同步」点「开启接收」开启监听。
+        手机只作为发起方：先在电脑设置页「局域网同步」点「开启接收」，再点下方「扫描附近电脑」查找本机。
       </p>
 
       <template v-if="syncState?.pair && syncState.pair.state === 'waiting_code'">
@@ -317,72 +337,90 @@ onBeforeUnmount(() => {
         {{ syncState.pair.error || (syncState.pair.state === "expired" ? "配对码已过期，请重新发起" : "配对失败") }}
       </p>
 
-      <div v-if="!syncState?.peer || !syncState.peer.lastAddr" class="addr-row">
-        <input
-          v-model="addrInput"
-          class="m-input"
-          type="text"
-          placeholder="电脑地址，如 192.168.1.5:47821"
-          aria-label="电脑地址"
-          @keydown.enter.prevent="handleConnect"
-        />
+      <div v-if="discovered.length" class="peer-list">
+        <div
+          v-for="peer in discovered"
+          :key="peer.deviceId"
+          class="m-row peer-row"
+        >
+          <div class="peer-copy">
+            <div class="peer-name">{{ peer.deviceName }}</div>
+            <p v-if="isPaired(peer)" class="m-hint">
+              上次同步：{{ syncState?.peer?.lastSyncedAt ? formatSyncTime(syncState.peer.lastSyncedAt) : "尚未同步" }}
+            </p>
+            <p v-else class="m-hint">附近电脑</p>
+          </div>
+          <button
+            v-if="isPaired(peer)"
+            type="button"
+            class="m-btn"
+            :disabled="syncBusy !== '' || scanBusy"
+            @click="syncNow(peer.addr)"
+          >
+            {{ syncBusy === "sync" ? "同步中…" : "立即同步" }}
+          </button>
+          <button
+            v-else
+            type="button"
+            class="m-btn"
+            :disabled="syncBusy !== '' || scanBusy"
+            @click="startPairing(peer)"
+          >
+            {{ syncBusy === "pair" ? "配对中…" : "配对" }}
+          </button>
+        </div>
+      </div>
+      <p v-else-if="scanBusy" class="m-hint" role="status">正在扫描附近电脑…</p>
+      <p v-else-if="!hasScanned" class="m-hint" role="status">
+        尚未扫描。点「扫描附近电脑」查找同一 Wi-Fi 下已开启接收的电脑。
+      </p>
+      <p v-else class="m-hint" role="status">
+        {{
+          syncState?.peer
+            ? `未发现上次配对的「${syncState.peer.deviceName}」，请确认电脑端已点「开启接收」且在同一 Wi-Fi。`
+            : "未发现可同步的电脑，请确认电脑端已点「开启接收」且在同一 Wi-Fi。"
+        }}
+      </p>
+      <div class="m-buttons">
         <button
           type="button"
-          class="m-btn"
-          :disabled="syncBusy !== ''"
-          @click="handleConnect"
+          class="m-btn ghost"
+          :disabled="scanBusy || syncBusy !== ''"
+          @click="scanPeers"
         >
-          {{ syncBusy === "pair" ? "配对中…" : syncState?.peer ? "同步" : "连接并配对" }}
+          {{ scanBusy ? "扫描中…" : hasScanned ? "重新扫描" : "扫描附近电脑" }}
         </button>
       </div>
 
-      <template v-if="syncState?.peer">
-        <div class="m-row peer-row">
-          <div class="peer-copy">
-            <div class="peer-name">{{ syncState.peer.deviceName }}</div>
-            <p class="m-hint">
-              上次同步：{{ syncState.peer.lastSyncedAt ? formatSyncTime(syncState.peer.lastSyncedAt) : "尚未同步" }}
-            </p>
-          </div>
+      <div v-if="syncPreview" class="confirm-box">
+        <p class="m-hint">
+          本次将传输约
+          {{ syncPreview.outgoing.rows + syncPreview.incoming.rows }} 条 /
+          {{ formatSyncBytes(syncPreview.outgoing.bytes + syncPreview.incoming.bytes) }}，继续？
+        </p>
+        <div class="m-buttons">
           <button
             type="button"
             class="m-btn"
             :disabled="syncBusy !== ''"
-            @click="syncNow"
+            @click="confirmLargeSync"
           >
-            {{ syncBusy === "sync" ? "同步中…" : "立即同步" }}
+            开始同步
+          </button>
+          <button
+            type="button"
+            class="m-btn ghost"
+            :disabled="syncBusy !== ''"
+            @click="cancelPreview"
+          >
+            取消
           </button>
         </div>
-        <div v-if="syncPreview" class="confirm-box">
-          <p class="m-hint">
-            本次将传输约
-            {{ syncPreview.outgoing.rows + syncPreview.incoming.rows }} 条 /
-            {{ formatSyncBytes(syncPreview.outgoing.bytes + syncPreview.incoming.bytes) }}，继续？
-          </p>
-          <div class="m-buttons">
-            <button
-              type="button"
-              class="m-btn"
-              :disabled="syncBusy !== ''"
-              @click="confirmLargeSync"
-            >
-              开始同步
-            </button>
-            <button
-              type="button"
-              class="m-btn ghost"
-              :disabled="syncBusy !== ''"
-              @click="cancelPreview"
-            >
-              取消
-            </button>
-          </div>
-        </div>
-      </template>
+      </div>
 
       <p v-if="syncMessage" class="m-ok" role="status">{{ syncMessage }}</p>
-      <p v-if="syncError || syncPollError" class="m-error" role="status">
-        {{ syncError || syncPollError }}
+      <p v-if="syncError || scanError || syncPollError" class="m-error" role="status">
+        {{ syncError || scanError || syncPollError }}
       </p>
 
       <template v-if="conflicts.length">
@@ -455,10 +493,10 @@ onBeforeUnmount(() => {
   padding: 6px 0;
 }
 
-.addr-row {
+.peer-list {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
 }
 
 .peer-row {
@@ -525,15 +563,4 @@ onBeforeUnmount(() => {
   overflow: auto;
 }
 
-@media (min-width: 420px) {
-  .addr-row {
-    flex-direction: row;
-    align-items: center;
-  }
-
-  .addr-row .m-input {
-    flex: 1;
-    min-width: 0;
-  }
-}
 </style>
