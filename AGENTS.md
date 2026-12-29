@@ -20,6 +20,7 @@ Windows 桌面端（Tauri 2 + Rust + Vue 3 + TypeScript）+ 局域网同步；An
 | `docs/SPECS/SPEC-008-lan-sync.md` v0.5 | M7 局域网同步设计（协议/配对/合并/命令/UI；桌面只接收、手机只发起、自动发现见 SPEC-010） | 改同步或排查同步问题时读 |
 | `docs/SPECS/SPEC-009-android-app.md` v0.8 | M8 Android 端设计（Tauri 2 mobile + 只读周摘要 + 只做发起方同步 + UDP 手动扫描 + Android 17 本地网络权限） | 做 Android 前读 |
 | `docs/SPECS/SPEC-010-lan-auto-discovery.md` v0.2 | 局域网同步自动发现设计（UDP 47831 三层探测、手机手动扫描/桌面应答、点扫描申请权限、移除手输地址与 mDNS） | 改自动发现/同步入口前读 |
+| `docs/SPECS/SPEC-011-auto-update.md` v0.1 | 应用内自动更新设计（GitHub Releases；PC Tauri updater + Android 自建 APK 下载/校验/系统安装；签名与发布脚本） | 做自动更新/发版前读 |
 | `docs/research/ai-iteration-workflow.md` | 迭代节奏调研（外部资料） | 调整工作流程时参考 |
 | `docs/PROGRESS.md` | 当前阶段、下一步、已知缺口 | **每轮开工第一件事读它**，收尾时改它 |
 | `ui/README.md` | 方向 D 定稿、明暗主题、token 清单与落地方式 | 改界面前读 |
