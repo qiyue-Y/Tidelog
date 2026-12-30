@@ -2,13 +2,13 @@
 
 给下一次接手这个仓库的 Agent 看的。只写「从代码里读不出来的东西」。
 
-> 最后整理：2026-12-29（Android 应用内更新 SPEC-011 实现后）。
+> 最后整理：2026-12-30（Android v0.2.0 公开发布后）。
 
 ## 这是什么
 
 个人日记 + 周复盘桌面应用。单用户、无账号、数据只在本机。
 Windows 桌面端（Tauri 2 + Rust + Vue 3 + TypeScript）+ 局域网同步；Android 端见 SPEC-009（已实现，模拟器与真机同步已验证）。
-当前阶段：2026-12-29 实现 Android 应用内更新（SPEC-011 v0.3，版本升到 0.2.0）：启动延迟 3 秒静默检查 + 设置页手动检查 + 底部导航圆点；更新清单 `latest-android.json` 来自公开 GitHub Release `qiyue-Y/Tidelog`，流式下载 arm64 APK 后由 Kotlin `UpdatePlugin` 校验大小/SHA-256 并经 FileProvider 调系统安装器；`scripts/release.mjs` 负责校验/构建/签名/清单/草稿→发布（`--dry-run` 可只构建）；PC 更新挂起 TODO。此前 2026-12-28 UDP 手动扫描与点扫描申请权限已实现；API 37 模拟器已验证 0.1.0→0.2.0 本地更新闭环（下载/权限引导/系统安装器/数据保留），release 构建 dry-run 通过（arm64 APK 13.8MB）；`check:rs` 101 + 1 ignored、`check:web` 51 全绿；公开 Release 与真机升级待验证，Windows 仍需放行 UDP 47831 入站并复测真机手动扫描。下一步：发布 v0.2.0 公网 Release 与真机更新验收、M5 月度/年度复盘、M6 导出与快照；每轮开工第一件事读 `docs/PROGRESS.md`。
+当前阶段：2026-12-30 已公开发布 Android `v0.2.0`（tag 指向 `9b91c90`，GitHub `qiyue-Y/Tidelog`）：启动延迟 3 秒静默检查 + 设置页手动检查 + 底部导航圆点；`latest-android.json` 来自公开 Release，流式下载 arm64 APK 后由 Kotlin `UpdatePlugin` 校验大小/SHA-256 并经 FileProvider 调系统安装器；`scripts/release.mjs` 负责校验/构建/签名/清单/草稿→发布（`--dry-run` 只构建）；PC 更新挂起 TODO。此前 2026-12-28 UDP 手动扫描与点扫描申请权限已实现；API 37 模拟器已验证 0.1.0→0.2.0 本地更新闭环（下载/权限引导/系统安装器/数据保留），release 构建与公开 Release 资产哈希已核验；`check:rs` 101 + 1 ignored、`check:web` 51 全绿；真机自动更新待验证（需先用 release APK 覆盖旧 debug 安装），Windows 仍需放行 UDP 47831 入站并复测真机手动扫描。下一步：真机安装 v0.2.0 release APK 并发布下一版本验收自动更新、M5 月度/年度复盘、M6 导出与快照；每轮开工第一件事读 `docs/PROGRESS.md`。
 
 ## 文档地图（读哪个）
 

@@ -2,7 +2,7 @@
 
 | 项 | 值 |
 |---|---|
-| 状态 | 已实现（2026-12-29；Android 模拟器本地闭环与 release 构建已验证；公网 Release/真机升级待验证；PC 更新挂起 TODO） |
+| 状态 | 已实现并发布 v0.2.0（2026-12-30；Android 本地模拟器闭环与 release 构建已验证；真机升级待验证；PC 更新挂起 TODO） |
 | 版本 | 0.3 |
 | 日期 | 2026-12-29 |
 | 关联 | `PRD.html` v0.24（FR-13）、`SPEC-001` v0.23、`SPEC-009` v0.9、`SPEC-010` v0.2；GitHub 仓库 `qiyue-Y/Tidelog`（public） |
@@ -168,6 +168,7 @@ openAndroidInstallPermission(): Promise<void>;   // 打开「安装未知应用�
 4. 点「Update」后 `dumpsys package` 显示 `versionName=0.2.0 versionCode=2000`；重开应用后更新前的日记仍在；设置页显示「当前版本 v0.2.0（2000）」。
 5. release 签名构建（`node scripts/release.mjs --dry-run`）通过：arm64 APK 13,783,459 字节、已用 release 证书签名、versionCode 2000、SHA-256 `32304abfd325c90bbfe84a8febad6d5505a00b0e9ebeee580b64831859edb028`；release x86_64 APK 安装后更新卡版本读取与扫描权限弹窗正常（R8 未裁剪 Tauri 插件）。
 6. `check:web` 13 文件 51 测试通过；`check:rs` 101 通过 + 1 ignored；`tests/mobile.html` 390×844 / 412×915 PASS（含启动静默检查、已是最新、检查失败、下载失败重试、进度、权限引导、安装）。
+7. 2026-12-30 已公开发布 `v0.2.0`（tag 指向 `9b91c90`，非 draft/非 prerelease）：资产 `Tidelog_0.2.0_arm64.apk`（13,783,459 字节、SHA-256 `32304abfd325c90bbfe84a8febad6d5505a00b0e9ebeee580b64831859edb028`）与 `latest-android.json`，公开地址 `https://github.com/qiyue-Y/Tidelog/releases/latest/download/latest-android.json`。
 
 待人工验收（需公开 Release 与真机/已连接设备）：
 1. 公开 `v0.2.0`（首个带更新能力的版本），手机先同步/备份、卸载旧 debug 版后手动安装 release arm64 APK；设置页显示当前版本与 `versionCode`。
