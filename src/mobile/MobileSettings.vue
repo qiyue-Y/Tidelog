@@ -22,6 +22,20 @@ import {
   formatSyncBytes,
   formatSyncTime,
 } from "./shared";
+import {
+  checkUpdate,
+  downloadUpdate,
+  installUpdate,
+  openInstallPermission,
+  updateError,
+  updateInfo,
+  updateNotice,
+  updatePercent,
+  updatePhase,
+  updateProgress,
+  updateVersion,
+  updateVersionCode,
+} from "./useAppUpdate";
 
 const props = defineProps<{
   themePreference: ThemePreference;
@@ -295,6 +309,95 @@ onBeforeUnmount(() => {
       </p>
     </section>
 
+    <section class="m-card update-card">
+      <div class="m-card-head">
+        <h2 class="m-section-title">版本与更新</h2>
+      </div>
+      <div class="m-row update-version-row">
+        <span class="m-hint">当前版本</span>
+        <span class="update-version">
+          {{
+            updateVersion
+              ? `v${updateVersion}${updateVersionCode !== null ? `（${updateVersionCode}）` : ""}`
+              : "—"
+          }}
+        </span>
+      </div>
+      <p v-if="updatePhase === 'checking'" class="m-hint" role="status">
+        正在检查更新…
+      </p>
+      <template v-else-if="updateInfo">
+        <p class="m-ok" role="status">发现新版本 v{{ updateInfo.version }}</p>
+        <p v-if="updateInfo.notes" class="m-hint update-notes">{{ updateInfo.notes }}</p>
+        <p v-if="updateInfo.size" class="m-hint">
+          更新包大小：{{ formatSyncBytes(updateInfo.size) }}
+        </p>
+        <template v-if="updatePhase === 'downloading'">
+          <p class="m-hint" role="status">
+            正在下载更新… {{ updatePercent }}%（{{ formatSyncBytes(updateProgress.downloaded) }} /
+            {{ formatSyncBytes(updateProgress.total || updateInfo.size || 0) }}）
+          </p>
+          <div class="update-bar" aria-hidden="true">
+            <div class="update-bar-fill" :style="{ width: `${updatePercent}%` }"></div>
+          </div>
+        </template>
+        <p v-else-if="updatePhase === 'downloaded'" class="m-hint" role="status">
+          已下载，可安装
+        </p>
+        <p v-else-if="updatePhase === 'permission-required'" class="m-hint" role="status">
+          请允许 Tidelog 安装未知应用
+        </p>
+        <p v-else-if="updatePhase === 'installing'" class="m-hint" role="status">
+          正在打开系统安装器…
+        </p>
+      </template>
+      <p v-else-if="updatePhase === 'up-to-date'" class="m-hint" role="status">
+        已是最新版本
+      </p>
+      <p v-if="updateNotice" class="m-ok" role="status">{{ updateNotice }}</p>
+      <p v-if="updateError" class="m-error" role="status">{{ updateError }}</p>
+      <div class="m-buttons">
+        <template v-if="updatePhase === 'downloaded' || updatePhase === 'permission-required'">
+          <button
+            v-if="updatePhase === 'permission-required'"
+            type="button"
+            class="m-btn ghost"
+            @click="openInstallPermission"
+          >
+            去允许安装
+          </button>
+          <button type="button" class="m-btn" @click="installUpdate">
+            安装更新
+          </button>
+        </template>
+        <button
+          v-else-if="updatePhase === 'downloading' || updatePhase === 'installing'"
+          type="button"
+          class="m-btn"
+          disabled
+        >
+          {{ updatePhase === "downloading" ? "下载中…" : "安装中…" }}
+        </button>
+        <button
+          v-else-if="updateInfo"
+          type="button"
+          class="m-btn"
+          @click="downloadUpdate"
+        >
+          {{ updateError ? "重试下载" : "下载更新" }}
+        </button>
+        <button
+          v-else
+          type="button"
+          class="m-btn ghost"
+          :disabled="updatePhase === 'checking'"
+          @click="checkUpdate(false)"
+        >
+          {{ updatePhase === "checking" ? "检查中…" : "检查更新" }}
+        </button>
+      </div>
+    </section>
+
     <section class="m-card">
       <div class="m-card-head">
         <h2 class="m-section-title">局域网同步</h2>
@@ -472,6 +575,36 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.update-version-row {
+  align-items: center;
+}
+
+.update-version {
+  font-size: var(--text-small);
+  font-weight: 500;
+  color: var(--ink);
+  font-family: var(--font-mono);
+}
+
+.update-notes {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.update-bar {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--line-soft);
+  overflow: hidden;
+}
+
+.update-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width 0.2s ease;
+}
+
 .pair-box {
   padding: 14px;
   border: 1px solid var(--line-soft);

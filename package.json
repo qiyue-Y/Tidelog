@@ -1,7 +1,7 @@
 {
   "name": "tidelog",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -13,6 +13,7 @@
     "test": "vitest run",
     "check:rs": "cargo fmt --manifest-path src-tauri/Cargo.toml --check && cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings && cargo test --manifest-path src-tauri/Cargo.toml",
     "check:web": "vue-tsc --noEmit && vitest run && vite build",
+    "release:android": "node scripts/release.mjs",
     "smoke": "tauri dev"
   },
   "dependencies": {

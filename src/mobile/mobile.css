@@ -51,6 +51,7 @@ body {
 }
 
 .mobile-nav button {
+  position: relative;
   min-height: 58px;
   border: 0;
   background: transparent;
@@ -63,6 +64,16 @@ body {
   font: inherit;
   font-size: var(--text-small);
   cursor: pointer;
+}
+
+.nav-dot {
+  position: absolute;
+  top: 9px;
+  left: calc(50% + 7px);
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
 }
 
 .mobile-nav button[aria-current="page"] {

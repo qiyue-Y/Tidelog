@@ -15,4 +15,6 @@ pub mod sync;
 pub mod tasks;
 #[cfg(desktop)]
 pub mod threads;
+#[cfg(mobile)]
+pub mod update;
 pub mod week;

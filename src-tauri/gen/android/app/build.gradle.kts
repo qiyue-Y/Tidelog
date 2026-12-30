@@ -14,6 +14,11 @@ val tauriProperties = Properties().apply {
     }
 }
 
+val releaseKeystorePath = System.getenv("TIDELOG_KEYSTORE_PATH")
+    ?: rootProject.file("keystore.properties").takeIf { it.exists() }?.let { propFile ->
+        Properties().apply { propFile.inputStream().use { load(it) } }.getProperty("storeFile")
+    }
+
 android {
     compileSdk = 37
     namespace = "com.tidelog.app"
@@ -24,6 +29,20 @@ android {
         targetSdk = 37
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
         versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
+    }
+    signingConfigs {
+        if (releaseKeystorePath != null) {
+            val propFile = rootProject.file("keystore.properties")
+            val props = Properties().apply {
+                if (propFile.exists()) propFile.inputStream().use { load(it) }
+            }
+            create("release") {
+                storeFile = file(releaseKeystorePath)
+                storePassword = System.getenv("TIDELOG_KEYSTORE_PASSWORD") ?: props.getProperty("storePassword")
+                keyAlias = System.getenv("TIDELOG_KEY_ALIAS") ?: props.getProperty("keyAlias")
+                keyPassword = System.getenv("TIDELOG_KEY_PASSWORD") ?: props.getProperty("keyPassword")
+            }
+        }
     }
     buildTypes {
         getByName("debug") {
@@ -40,6 +59,9 @@ android {
         }
         getByName("release") {
             manifestPlaceholders["usesCleartextTraffic"] = "true"
+            if (releaseKeystorePath != null) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             optimization {
                enable = true
             }

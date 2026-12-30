@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Tidelog 产品需求文档 v0.23</title>
+<title>Tidelog 产品需求文档 v0.24</title>
 <style>
 :root{
   --paper:#FBFAF8;
@@ -140,7 +140,7 @@ textarea:focus,input:focus,button:focus-visible{outline:2px solid var(--accent);
 
 <main>
 <header>
-  <div class="kicker">Product Requirements · v0.23</div>
+  <div class="kicker">Product Requirements · v0.24</div>
   <h1>Tidelog</h1>
   <p class="lede">个人日记与复盘应用。日记照常自由地写，复盘只做短的评述；两者并行，互不吞并。每周一次压缩，每一条反复出现的问题沿时间累积成一条线。</p>
   <div class="meta">
@@ -633,6 +633,14 @@ textarea:focus,input:focus,button:focus-visible{outline:2px solid var(--accent);
 
 <p><strong>约束。</strong>托盘只有一个图标；不做托盘通知、气泡提醒、开机启动延时或多托盘图标。设置页把「开机自启动」与「关闭主窗口时」拆成两个独立控件；关闭行为默认隐藏到托盘，托盘菜单的「退出」始终直接退出。任务便签在主窗口隐藏/最小化时显示。</p>
 
+<h3>FR-13 应用内更新（Android） <span class="id">P1</span></h3>
+
+<p><strong>用途。</strong>Android 端在应用内检查并安装新版本，不需要手动找安装包。</p>
+
+<p><strong>形态。</strong>设置页新增「版本与更新」卡：显示当前版本；启动后静默检查一次，也可手动点「检查更新」。发现新版本时展示版本说明、安装包大小与「下载更新」，底部导航「设置」显示强调色小圆点。下载时显示进度；完成后显示「已下载，可安装」与「安装更新」。首次安装按系统提示允许「安装未知应用」，随后由 Android 系统安装器让用户确认。更新只替换程序，保留日记、计划、主题、配对与同步数据。</p>
+
+<p><strong>约束。</strong>更新包从公开 GitHub Releases（<code>latest-android.json</code> + arm64 APK）获取，校验 <code>versionCode</code>、文件大小与 SHA-256，APK 签名由 Android 系统校验；不能静默安装、不自动下载、不强制更新、不后台轮询；下载或校验失败可重试并原地提示。PC 端自动更新暂不做（挂起）。<span class="tag">决策</span><span class="tag">v0.24</span></p>
+
 <div class="rule"></div>
 
 <h2 id="rules"><span class="sec-no">06</span>共享规则</h2>
@@ -713,6 +721,13 @@ textarea:focus,input:focus,button:focus-visible{outline:2px solid var(--accent);
 <table>
   <thead><tr><th style="width:10%">版本</th><th style="width:16%">日期</th><th>变更</th></tr></thead>
   <tbody>
+    <tr>
+      <td>v0.24</td>
+      <td>2026-12-29</td>
+      <td>
+        新增 FR-13 Android 应用内更新：设置页检查更新、下载 arm64 APK、校验大小与 SHA-256、提示安装未知应用权限并调起系统安装器确认；更新保留本地数据。PC 端自动更新暂挂起。
+      </td>
+    </tr>
     <tr>
       <td>v0.23</td>
       <td>2026-12-28</td>

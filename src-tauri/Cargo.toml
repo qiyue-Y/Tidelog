@@ -1,6 +1,6 @@
 [package]
 name = "tidelog"
-version = "0.1.0"
+version = "0.2.0"
 description = "Tidelog — 本地日记与周复盘"
 authors = ["qyy"]
 edition = "2024"
@@ -28,7 +28,7 @@ aes-gcm = "0.10"
 getrandom = "0.2"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 axum = "0.8"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync", "fs", "io-util"] }
 argon2 = "0.5"
 chacha20poly1305 = "0.10"
 if-addrs = "0.16"

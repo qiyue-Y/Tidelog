@@ -41,6 +41,20 @@
   let scanFail = false;
   let permissionFail = false;
   let scanCalls = 0;
+  const UPDATE_SIZE = 1_500_000;
+  const UPDATE_INFO = {
+    version: "0.2.1",
+    versionCode: 2001,
+    notes: "修复若干问题\n优化同步",
+    date: "2026-12-29T12:00:00Z",
+    size: UPDATE_SIZE,
+  };
+  let updateAvailable = false;
+  let updateCheckError = null;
+  let updateDownloadError = null;
+  let updateInstallStatus = "started";
+  let updateDownloaded = 0;
+  let updateProgressActive = false;
   window.__mock = {
     state,
     entries,
@@ -56,6 +70,10 @@
     setScanFail(value) { scanFail = value; },
     setPermissionFail(value) { permissionFail = value; },
     getScanCalls() { return scanCalls; },
+    setUpdateAvailable(value) { updateAvailable = value; },
+    setUpdateCheckError(value) { updateCheckError = value; },
+    setUpdateDownloadError(value) { updateDownloadError = value; },
+    setUpdateInstallStatus(value) { updateInstallStatus = value; },
   };
 
   function error(code, message) { return { code, message }; }
@@ -153,6 +171,31 @@
           return structuredClone(emptyWeek(args.weekStart));
         case "get_sync_state":
           return structuredClone(state);
+        case "get_app_version":
+          return { version: "0.2.0", versionCode: 2000 };
+        case "check_app_update":
+          if (updateCheckError) throw error("UPDATE_FAILED", updateCheckError);
+          return updateAvailable ? structuredClone(UPDATE_INFO) : null;
+        case "download_android_update":
+          if (updateDownloadError) throw error("UPDATE_FAILED", updateDownloadError);
+          updateProgressActive = true;
+          updateDownloaded = 0;
+          await sleep(300);
+          updateDownloaded = Math.floor(UPDATE_SIZE / 2);
+          await sleep(300);
+          updateDownloaded = UPDATE_SIZE;
+          updateProgressActive = false;
+          return undefined;
+        case "get_update_progress":
+          return {
+            active: updateProgressActive,
+            downloaded: updateDownloaded,
+            total: updateProgressActive || updateDownloaded > 0 ? UPDATE_SIZE : 0,
+          };
+        case "install_android_update":
+          return updateInstallStatus;
+        case "open_android_install_permission":
+          return undefined;
         case "ensure_local_network_permission":
           if (permissionFail) throw error("SYNC_FAILED", "未允许访问本地网络，无法扫描附近电脑；可在系统设置中开启");
           return undefined;
@@ -237,6 +280,11 @@
     check(!q(".sidebar"), "移动端不应出现桌面侧栏");
     check(all(".mobile-nav button").length === 3, "底部导航应有 3 项");
     check(all(".mobile-nav button").map(b => b.textContent.trim()).join(",") === "今天,本周,设置", "底部导航文案错误");
+
+    // 启动静默检查：约 3 秒后检查一次更新，无更新时不出错误/圆点
+    await waitFor(() => called.some(([cmd]) => cmd === "check_app_update"), 4500);
+    check(!q(".nav-dot"), "无可用更新时不应显示圆点");
+    check(!called.some(([cmd]) => cmd === "install_android_update"), "更新不应自动安装");
     check(q(".mobile-nav button[aria-current=page]")?.textContent.trim() === "今天", "默认应停留在今天页");
     check(q(".mobile-today .m-h1")?.textContent.includes("12 月 25 日"), "今天日期错误");
     check(!q(".mobile-today .task-card") && !q(".mobile-today .plan-card") && !q(".mobile-today textarea[disabled]"), "今天页不应包含任务/计划");
@@ -318,6 +366,18 @@
     q('input[aria-label="设备名"]').dispatchEvent(new Event("change", { bubbles: true }));
     await sleep(150);
     check(deviceName === "随身手机", "设备名未保存");
+
+    // 版本与更新卡：当前版本、已是最新、手动检查失败与恢复
+    check(q(".update-card").innerText.includes("当前版本"), "更新卡缺少当前版本");
+    check(q(".update-card").innerText.includes("v0.2.0"), "更新卡未显示当前版本号");
+    check(q(".update-card").innerText.includes("已是最新版本"), "启动静默检查无更新后未显示已是最新");
+    window.__mock.setUpdateCheckError("检查更新失败：请求超时，请检查网络");
+    await clickEl(buttonByText(".update-card", "检查更新"));
+    await waitFor(() => q(".update-card").innerText.includes("检查更新失败"), 1500);
+    window.__mock.setUpdateCheckError(null);
+    await clickEl(buttonByText(".update-card", "检查更新"));
+    await waitFor(() => q(".update-card").innerText.includes("已是最新版本"), 1500);
+    check(!q(".update-card").innerText.includes("检查更新失败"), "重新检查后错误未清除");
 
     // 手动扫描：进入设置不自动扫描；点按钮先申请权限再发探测，无手输地址输入框
     await sleep(300);
@@ -407,6 +467,43 @@
     check(!q(".peer-row"), "无扫描结果时不应显示设备行");
     check(q(".mobile-settings").innerText.includes("未发现"), "无扫描结果未显示空态文案");
     check(buttonByText(".mobile-settings", "重新扫描"), "空态缺少重新扫描按钮");
+
+    // 版本与更新：手动检查发现新版 → 下载失败/重试 → 下载进度 → 权限引导 → 安装
+    check(!called.some(([cmd]) => cmd === "install_android_update"), "更新不应自动安装");
+    window.__mock.setUpdateAvailable(true);
+    await clickEl(buttonByText(".update-card", "检查更新"));
+    await waitFor(() => buttonByText(".update-card", "下载更新"), 1500);
+    check(q(".nav-dot")?.getAttribute("aria-label") === "有可用更新", "发现更新后设置导航未显示圆点");
+    const updateText = q(".update-card").innerText;
+    check(updateText.includes("发现新版本 v0.2.1"), "更新卡未显示新版本");
+    check(updateText.includes("修复若干问题") && updateText.includes("优化同步"), "更新说明未显示");
+    check(updateText.includes("更新包大小"), "更新包大小未显示");
+    window.__mock.setUpdateDownloadError("下载失败：无法连接 GitHub，请检查网络");
+    await clickEl(buttonByText(".update-card", "下载更新"));
+    await waitFor(() => q(".update-card").innerText.includes("下载失败"), 1500);
+    check(buttonByText(".update-card", "重试下载"), "下载失败后缺少重试按钮");
+    window.__mock.setUpdateDownloadError(null);
+    await clickEl(buttonByText(".update-card", "重试下载"));
+    await sleep(350);
+    check(q(".update-card").innerText.includes("正在下载更新…"), "下载中状态未显示");
+    check(q(".update-card .update-bar"), "下载进度条未显示");
+    await waitFor(() => buttonByText(".update-card", "安装更新"), 3000);
+    check(q(".update-card").innerText.includes("已下载，可安装"), "下载完成未显示");
+    window.__mock.setUpdateInstallStatus("permission_required");
+    await clickEl(buttonByText(".update-card", "安装更新"));
+    await waitFor(() => buttonByText(".update-card", "去允许安装"), 1500);
+    check(q(".update-card").innerText.includes("请允许 Tidelog 安装未知应用"), "权限引导未显示");
+    await clickEl(buttonByText(".update-card", "去允许安装"));
+    check(
+      called.some(([cmd]) => cmd === "open_android_install_permission"),
+      "去允许安装未调用系统设置命令",
+    );
+    window.__mock.setUpdateInstallStatus("started");
+    await clickEl(buttonByText(".update-card", "安装更新"));
+    await waitFor(() => q(".update-card").innerText.includes("已打开系统安装器"), 1500);
+    const installCalls = called.filter(([cmd]) => cmd === "install_android_update");
+    check(installCalls.length === 2, "安装命令调用次数不符合预期");
+    check(!q(".update-card").innerText.includes("失败"), "正常流程不应显示错误");
 
     // 不调用桌面专属命令
     const forbidden = called.map(([cmd]) => cmd).filter(cmd =>

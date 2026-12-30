@@ -6,7 +6,10 @@ mod domain;
 #[cfg(desktop)]
 mod secrets;
 mod sync;
+#[cfg(target_os = "android")]
+mod update_plugin;
 
+#[cfg(desktop)]
 use std::path::PathBuf;
 
 use tauri::Manager;
@@ -174,7 +177,9 @@ pub fn run() {
     {
         #[cfg(target_os = "android")]
         {
-            builder = builder.plugin(sync::local_network::plugin());
+            builder = builder
+                .plugin(sync::local_network::plugin())
+                .plugin(update_plugin::plugin());
         }
         builder = builder.invoke_handler(tauri::generate_handler![
             ping,
@@ -192,7 +197,13 @@ pub fn run() {
             commands::sync::preview_sync,
             commands::sync::run_sync,
             commands::sync::list_conflict_copies,
-            commands::sync::resolve_conflict_copy
+            commands::sync::resolve_conflict_copy,
+            commands::update::get_app_version,
+            commands::update::check_app_update,
+            commands::update::download_android_update,
+            commands::update::get_update_progress,
+            commands::update::install_android_update,
+            commands::update::open_android_install_permission
         ]);
     }
 
@@ -217,6 +228,11 @@ pub fn run() {
         let sync_runtime = sync::runtime::SyncRuntime::new(db.clone(), data_dir.clone());
         app.manage(db);
         app.manage(sync_runtime);
+
+        #[cfg(mobile)]
+        app.manage(commands::update::UpdateRuntime::default());
+        #[cfg(target_os = "android")]
+        commands::update::cleanup_stale_updates(app.handle());
 
         #[cfg(desktop)]
         {

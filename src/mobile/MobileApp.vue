@@ -12,6 +12,7 @@ import MobileSettings from "./MobileSettings.vue";
 import MobileToday from "./MobileToday.vue";
 import MobileWeek from "./MobileWeek.vue";
 import { errorMessage } from "./shared";
+import { initAppUpdate, updateHasAvailable } from "./useAppUpdate";
 
 type Tab = "today" | "week" | "settings";
 
@@ -86,6 +87,7 @@ onMounted(() => {
   document.documentElement.dataset.theme = theme.value;
   darkQuery.addEventListener("change", handleSystemThemeChange);
   void loadThemeSettings();
+  initAppUpdate();
 });
 
 onBeforeUnmount(() => {
@@ -139,6 +141,12 @@ onBeforeUnmount(() => {
           <path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.6V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.6 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.6-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.6-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.6V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.6 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.6 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" />
         </svg>
         <span>设置</span>
+        <span
+          v-if="updateHasAvailable"
+          class="nav-dot"
+          role="status"
+          aria-label="有可用更新"
+        ></span>
       </button>
     </nav>
   </div>
